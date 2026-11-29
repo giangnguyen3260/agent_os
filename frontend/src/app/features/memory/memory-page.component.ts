@@ -58,6 +58,12 @@ interface MemoryEntry {
   agentId: string | null;
 }
 
+interface RetentionPolicy {
+  archivedDays: number | null;
+  revision: number;
+  cleanupEnabled: boolean;
+}
+
 interface Response<T> {
   data: T;
 }
@@ -98,6 +104,9 @@ export class MemoryPageComponent {
   readonly createContent = signal('');
   readonly editContent = signal('');
   readonly lookupId = signal('');
+  readonly policy = signal<RetentionPolicy | null>(null);
+  readonly retentionDays = signal<number | null>(null);
+  readonly retentionConfirmed = signal(false);
   readonly validId = uuid;
   private workspaceVersion = 0;
 
@@ -124,6 +133,7 @@ export class MemoryPageComponent {
     this.createIds.set({});
     this.createContent.set('');
     this.lookupId.set('');
+    this.setPolicy(null);
     this.needsRefresh.set(false);
     this.error.set('');
     this.notice.set('');
@@ -316,6 +326,92 @@ export class MemoryPageComponent {
     return this.mutate('DELETE', undefined, entry);
   }
 
+  private setPolicy(policy: RetentionPolicy | null) {
+    this.policy.set(policy);
+    this.retentionDays.set(policy?.archivedDays ?? null);
+    this.retentionConfirmed.set(false);
+  }
+
+  changeRetentionDays(days: number | null) {
+    this.retentionDays.set(days);
+    this.retentionConfirmed.set(false);
+  }
+
+  canSaveRetention() {
+    const policy = this.policy();
+    const days = this.retentionDays();
+    return (
+      !!policy &&
+      days !== policy.archivedDays &&
+      (days === null ||
+        (Number.isInteger(days) &&
+          days >= 1 &&
+          days <= 3650 &&
+          this.retentionConfirmed()))
+    );
+  }
+
+  loadRetention() {
+    return this.run(async (base, active) => {
+      this.setPolicy(null);
+      const {data} = await this.request<RetentionPolicy>(
+        'GET',
+        `${base}/retention`,
+      );
+      if (active()) this.setPolicy(data);
+    });
+  }
+
+  saveRetention() {
+    const policy = this.policy();
+    if (!policy || !this.canSaveRetention()) return;
+    const archivedDays = this.retentionDays();
+    return this.run(async (base, active) => {
+      const headers = await this.csrfHeaders();
+      if (!active()) return;
+      try {
+        const {data} = await this.request<RetentionPolicy>(
+          'PATCH',
+          `${base}/retention`,
+          {
+            body: {archivedDays, expectedRevision: policy.revision},
+            headers,
+          },
+        );
+        if (active()) {
+          this.setPolicy(data);
+          this.notice.set('Đã lưu chính sách lưu giữ.');
+        }
+      } catch (error) {
+        if (!active()) return;
+        if (
+          error instanceof HttpErrorResponse &&
+          [401, 403].includes(error.status)
+        )
+          throw error;
+        this.setPolicy(null);
+        this.error.set(
+          'Không xác nhận được chính sách vừa lưu. Tải lại chính sách trước khi thử lại.',
+        );
+      }
+    });
+  }
+
+  private async csrfHeaders() {
+    const {data: csrf} = await this.request<{
+      headerName: string;
+      token: string;
+    }>('GET', '/api/v1/auth/csrf');
+    if (
+      csrf.headerName !== 'X-CSRF-TOKEN' ||
+      !csrf.token ||
+      csrf.token.length > 4096 ||
+      /[\r\n]/.test(csrf.token)
+    )
+      throw new Error('Invalid CSRF token');
+    return {[csrf.headerName]: csrf.token};
+  }
+
   private updateList(entry: MemoryEntry) {
     this.entries.update(entries =>
       entry.archived
@@ -331,19 +427,8 @@ export class MemoryPageComponent {
   ) {
     if (this.needsRefresh() || !this.available()) return;
     return this.run(async (base, active) => {
-      const {data: csrf} = await this.request<{
-        headerName: string;
-        token: string;
-      }>('GET', '/api/v1/auth/csrf');
+      const headers = await this.csrfHeaders();
       if (!active()) return;
-      if (
-        csrf.headerName !== 'X-CSRF-TOKEN' ||
-        !csrf.token ||
-        csrf.token.length > 4096 ||
-        /[\r\n]/.test(csrf.token)
-      ) {
-        throw new Error('Invalid CSRF token');
-      }
       try {
         const {data} = await this.request<MemoryEntry>(
           method,
@@ -354,7 +439,7 @@ export class MemoryPageComponent {
               method === 'DELETE' && entry
                 ? {expectedRevision: entry.revision}
                 : undefined,
-            headers: {[csrf.headerName]: csrf.token},
+            headers,
           },
         );
         if (!active()) return;

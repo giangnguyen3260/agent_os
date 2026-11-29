@@ -13,6 +13,68 @@
   @if (!available()) {
     <button (click)="list()" [disabled]="busy()">Kiểm tra lại</button>
   } @else {
+    <section aria-labelledby="memory-retention">
+      <h2 id="memory-retention">Lưu giữ Memory</h2>
+      @if (policy(); as saved) {
+        <p>
+          {{
+            saved.archivedDays === null
+              ? 'Đang giữ bản ghi đã lưu trữ vô thời hạn.'
+              : 'Thời hạn hiện tại: ' +
+                saved.archivedDays +
+                ' ngày kể từ lúc lưu trữ.'
+          }}
+        </p>
+        @if (!saved.cleanupEnabled) {
+          <p>Máy chủ đang tắt tác vụ dọn dẹp tự động.</p>
+        }
+        <form (ngSubmit)="saveRetention()">
+          <label>
+            Số ngày giữ bản ghi đã lưu trữ
+            <input
+              type="number"
+              name="archivedDays"
+              min="1"
+              max="3650"
+              step="1"
+              [ngModel]="retentionDays()"
+              (ngModelChange)="changeRetentionDays($event)"
+              [disabled]="busy()"
+            />
+          </label>
+          <p>
+            Để trống để giữ vô thời hạn. Khi hết hạn, bản ghi đã lưu trữ và toàn
+            bộ lịch sử của nó sẽ bị xóa nếu tác vụ dọn dẹp đang bật.
+          </p>
+          @if (
+            retentionDays() !== null && retentionDays() !== saved.archivedDays
+          ) {
+            <label class="checkbox">
+              <input
+                type="checkbox"
+                name="confirmRetention"
+                [ngModel]="retentionConfirmed()"
+                (ngModelChange)="retentionConfirmed.set($event)"
+                [disabled]="busy()"
+              />
+              Tôi xác nhận xóa vĩnh viễn các bản ghi đã lưu trữ khi hết hạn.
+            </label>
+          }
+          <div class="actions">
+            <button type="submit" [disabled]="busy() || !canSaveRetention()">
+              Lưu chính sách
+            </button>
+            <button type="button" (click)="loadRetention()" [disabled]="busy()">
+              Tải lại chính sách
+            </button>
+          </div>
+        </form>
+      } @else {
+        <button (click)="loadRetention()" [disabled]="busy()">
+          Xem chính sách lưu giữ
+        </button>
+      }
+    </section>
     <section aria-labelledby="memory-list">
       <h2 id="memory-list">Bản ghi đang dùng</h2>
       <div class="actions">

@@ -24,6 +24,8 @@ async function mock(page, options = {}) {
     versions: [],
     writes: [],
     queries: [],
+    policy: {archivedDays: null, revision: 0, cleanupEnabled: false},
+    policyUpdates: [],
     ...options,
   };
   await page.route('**/api/v1/**', async route => {
@@ -46,6 +48,20 @@ async function mock(page, options = {}) {
     }
     if (!url.pathname.startsWith(base)) return route.fulfill({status: 404});
     if (state.status) return route.fulfill({status: state.status});
+    if (url.pathname === `${base}/retention`) {
+      if (method === 'GET') return reply(state.policy);
+      expect(request.headers()['x-csrf-token']).toBe('memory-fixture');
+      const update = request.postDataJSON();
+      state.policyUpdates.push(update);
+      if (update.expectedRevision !== state.policy.revision)
+        return route.fulfill({status: 409});
+      state.policy = {
+        ...state.policy,
+        archivedDays: update.archivedDays,
+        revision: state.policy.revision + 1,
+      };
+      return reply(state.policy);
+    }
     if (method === 'GET' && url.pathname.endsWith('/versions'))
       return reply(state.versions);
     if (method === 'GET' && url.pathname === base) {
@@ -226,4 +242,47 @@ test('disabled Memory displays availability feedback without showing private con
   await page.goto(path);
   await expect(page.getByRole('alert')).toContainText('Memory chưa được bật');
   await expect(page.getByRole('heading', {name: 'Tạo bản ghi'})).toHaveCount(0);
+});
+
+test('retention needs confirmation and reloads after a stale policy revision', async ({
+  page,
+}) => {
+  const state = await mock(page);
+  await page.goto(path);
+  const open = page.getByRole('button', {name: 'Xem chính sách lưu giữ'});
+  await open.click();
+  await expect(
+    page.getByText('Máy chủ đang tắt tác vụ dọn dẹp tự động.'),
+  ).toBeVisible();
+  const days = page.getByLabel('Số ngày giữ bản ghi đã lưu trữ');
+  const save = page.getByRole('button', {name: 'Lưu chính sách', exact: true});
+  const confirm = page.getByLabel('Tôi xác nhận xóa vĩnh viễn');
+  await days.fill('30');
+  await expect(save).toBeDisabled();
+  await confirm.check();
+  await save.click();
+  await expect(
+    page.getByText('Thời hạn hiện tại: 30 ngày kể từ lúc lưu trữ.'),
+  ).toBeVisible();
+  expect(state.policyUpdates).toEqual([
+    {archivedDays: 30, expectedRevision: 0},
+  ]);
+
+  state.policy = {...state.policy, archivedDays: 60, revision: 2};
+  await days.fill('10');
+  await confirm.check();
+  await save.click();
+  await expect(page.getByRole('alert')).toContainText('Tải lại chính sách');
+  await expect(save).toHaveCount(0);
+  await open.click();
+  await expect(days).toHaveValue('60');
+  await days.fill('');
+  await save.click();
+  await expect(
+    page.getByText('Đang giữ bản ghi đã lưu trữ vô thời hạn.'),
+  ).toBeVisible();
+  expect(state.policyUpdates.at(-1)).toEqual({
+    archivedDays: null,
+    expectedRevision: 2,
+  });
 });
