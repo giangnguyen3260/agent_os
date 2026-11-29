@@ -72,6 +72,7 @@ export class KnowledgePageComponent {
   readonly historyCursor = signal<number | null>(null);
   readonly assignments = signal<Assignment[] | null>(null);
   readonly assignmentTeam = signal('');
+  readonly sourceUrl = signal('');
   readonly assignmentMission = signal('');
   readonly validId = uuid;
   private searchApplied = '';
@@ -120,6 +121,7 @@ export class KnowledgePageComponent {
     this.historyCursor.set(null);
     this.assignments.set(null);
     this.assignmentTeam.set('');
+    this.sourceUrl.set('');
     this.assignmentMission.set('');
     this.uncertain.set(false);
     this.confirmed.set(false);
@@ -234,6 +236,42 @@ export class KnowledgePageComponent {
       if (!active()) return;
       this.versions.set(more ? [...this.versions(), ...data] : data);
       this.historyCursor.set(data.length === 10 ? data.at(-1)!.revision : null);
+    });
+  }
+
+  importUrl() {
+    const url = this.sourceUrl().trim();
+    if (!url || this.selected()?.archived) return;
+    return this.run(async (base, active) => {
+      const headers = await this.csrfHeaders();
+      if (!active()) return;
+      try {
+        const {data} = await this.request<Draft>(
+          'POST',
+          `${base}/url-preview`,
+          {
+            body: {url},
+            headers,
+          },
+        );
+        if (!active()) return;
+        this.draft.update(draft => ({
+          ...data,
+          title: draft.title || data.title,
+        }));
+        this.notice.set('Đã nạp nội dung từ URL. Xem lại rồi lưu tài liệu.');
+      } catch (error) {
+        if (!active()) return;
+        const status = error instanceof HttpErrorResponse ? error.status : 0;
+        if (status === 401 || status === 403) throw error;
+        this.error.set(
+          status === 503
+            ? 'Máy chủ chưa cấu hình nguồn URL cho phép.'
+            : status === 400
+              ? 'URL cần khớp với một nguồn HTTPS đã được cấu hình.'
+              : 'Không thể đọc văn bản UTF-8 từ nguồn này.',
+        );
+      }
     });
   }
 

@@ -273,6 +273,20 @@ class MemoryIntegrationTest {
   }
 
   @Test
+  void knowledgeUrlPreviewRequiresCsrfAndDisablesUnconfiguredFetches() throws Exception {
+    var f = fixture();
+    String path = "/api/v1/organizations/" + f.org() + "/knowledge/documents/url-preview";
+    var auth = authentication(new UsernamePasswordAuthenticationToken(f.actor(), null, List.of()));
+    String body = "{\"url\":\"https://docs.example.com/guide.md\"}";
+    mvc.perform(post(path).with(auth).contentType("application/json").content(body))
+        .andExpect(status().isForbidden());
+    mvc.perform(post(path).with(auth).with(csrf()).contentType("application/json").content(body))
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(header().string("Cache-Control", "no-store"));
+    assertThat(knowledge.list(f.org(), f.actor(), null, false, null)).isEmpty();
+  }
+
+  @Test
   void httpWriteRequiresCsrfAndResponseIsNotCacheable() throws Exception {
     var f = fixture();
     String path = "/api/v1/organizations/" + f.org() + "/memory";
