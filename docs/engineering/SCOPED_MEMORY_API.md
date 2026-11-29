@@ -14,4 +14,6 @@ The base path is `/api/v1/organizations/{org}/memory`. POST accepts `scope` and 
 
 GET on the collection lists active entries with optional `scope` and exclusive UUID cursor `after`. GET on an entry returns its latest revision, including archived entries. PATCH takes `expectedRevision` and `content`. DELETE takes `expectedRevision` as a query parameter and archives the entry. Stale revisions return 409. GET on `/{id}/versions` returns revision, content, and actor in descending order with optional exclusive revision cursor `before`. Lists return at most 50 records per request.
 
-This slice provides the human-admin storage API. UI, retention policies, agent-facing access, knowledge documents, and execution context retrieval remain separate deliverables.
+Organization admins can manage records at `/workspace/{org}/memory`, linked from the workspace context page and dashboard. The screen supports scope filters, active records, direct lookup by record ID, revision history, creation, editing and archiving. For scoped records, admins supply the required IDs.
+
+Retention policies, agent-facing access, knowledge documents, and execution context retrieval remain separate deliverables.
