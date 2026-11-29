@@ -13,7 +13,7 @@ The library belongs to one organization. It supports literal case-insensitive ti
 | PATCH `/{id}` | Replace title, format and content with an `expectedRevision`. |
 | DELETE `/{id}` | Archive with `expectedRevision` in the query string. History stays readable. |
 
-Mutating requests require CSRF. Stale revisions return HTTP 409. Archive is irreversible through this API and adds the final version to the existing history. Knowledge documents have their own storage and are outside the archived Memory cleanup policy. Repository and URL connectors and binary files remain separate deliverables.
+Mutating requests require CSRF. Stale revisions return HTTP 409. Archive is irreversible through this API and adds the final version to the existing history. Knowledge documents have their own storage and are outside the archived Memory cleanup policy. Binary files, repository browsing and automatic synchronization remain separate deliverables.
 
 ## Mission references in OpenAI execution
 
@@ -24,4 +24,12 @@ In a document's **Mission dùng tài liệu** section, an administrator can atta
 
 Set `agentos.execution.knowledge-context.enabled=true` to include the latest active versions of linked documents in OpenAI Task and Run preflight. The exact organization, Team and Mission come from the saved execution. Each reference includes document ID, title, format, revision and up to 400 Unicode code points from the beginning of the document, with a truncation marker. References are ordered by document ID and packed into a 4 KiB UTF-8 envelope. A reference that would exceed the envelope is skipped. The provider's existing aggregate request size limits still apply.
 
-The administrator sees exactly which excerpts will be sent. A change to those excerpts or revisions before confirmation invalidates the preview. Once approved, the exact request is retained as part of the execution record. Detaching or archiving a document affects new previews. The feature defaults off. External connectors and search across document bodies remain separate deliverables.
+The administrator sees exactly which excerpts will be sent. A change to those excerpts or revisions before confirmation invalidates the preview. Once approved, the exact request is retained as part of the execution record. Detaching or archiving a document affects new previews. The feature defaults off. Search across document bodies remains a separate deliverable.
+
+## Import from a URL
+
+Set `agentos.knowledge.import.allowed-urls` to a comma-separated list of exact HTTPS text or Markdown URLs hosted on trusted public domains. The list defaults to empty. To import a repository document, configure its direct raw-file URL, preferably pinned to a commit. Repository listing, credentials and automatic refresh are outside this workflow.
+
+**Nạp nội dung từ URL** loads a reviewable draft. It replaces the editor text and format while keeping an existing title. Nothing is persisted until the administrator uses the existing save action. Re-import and save to create a new revision of a changed source. The source URL is not saved.
+
+`POST /url-preview` accepts `{"url":"https://docs.example.com/guide.md"}`. The endpoint checks current organization ADMIN authority and CSRF. It fetches only exact configured URLs over HTTPS, without redirects, URL credentials, query strings, fragments or custom ports. The response must be UTF-8 plain text or Markdown and fit the existing document length limit and a 96,003-byte download limit. The whole fetch is capped at eight seconds. Configure allowlists only for trusted public hosts whose DNS is under trusted control, and use deployment egress rules for the configured destinations.

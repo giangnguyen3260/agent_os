@@ -52,6 +52,17 @@ async function mock(page) {
           : [];
       return reply(state.links);
     }
+    if (url.pathname === `${base}/url-preview`) {
+      expect(method).toBe('POST');
+      expect(request.headers()['x-csrf-token']).toBe('fixture');
+      if (request.postDataJSON().url !== 'https://docs.example.com/guide.md')
+        return route.fulfill({status: 400});
+      return reply({
+        title: 'guide',
+        format: 'MARKDOWN',
+        content: '# Reviewed snapshot',
+      });
+    }
     const current = state.current;
     if (method === 'GET' && url.pathname === base) {
       if (
@@ -209,4 +220,34 @@ test('knowledge documents can be attached and detached in the Mission section', 
   await page.getByRole('button', {name: 'Gỡ khỏi Quy trình bàn giao'}).click();
   await expect(page.getByText('Chưa gắn Mission.')).toBeVisible();
   expect(state.assignmentWrites).toEqual(['PUT', 'DELETE']);
+});
+
+test('approved URL imports into a draft and only saves after review', async ({
+  page,
+}) => {
+  const state = await mock(page);
+  await page.goto(path);
+  await page.getByRole('button', {name: 'Tạo tài liệu', exact: true}).click();
+  const input = page.getByLabel('URL tài liệu');
+  const load = page.getByRole('button', {name: 'Nạp nội dung từ URL'});
+  await input.fill('https://docs.example.com/unknown.md');
+  await load.click();
+  await expect(page.getByRole('alert')).toContainText(
+    'nguồn HTTPS đã được cấu hình',
+  );
+  await input.fill('https://docs.example.com/guide.md');
+  await load.click();
+  await expect(page.getByLabel('Nội dung', {exact: true})).toHaveValue(
+    '# Reviewed snapshot',
+  );
+  expect(state.writes).toHaveLength(0);
+  await page.getByRole('button', {name: 'Lưu tài liệu', exact: true}).click();
+  await expect(
+    page.getByRole('heading', {name: 'Chi tiết tài liệu'}),
+  ).toBeVisible();
+  expect(state.writes[0].body).toEqual({
+    title: 'guide',
+    format: 'MARKDOWN',
+    content: '# Reviewed snapshot',
+  });
 });

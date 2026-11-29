@@ -4,6 +4,7 @@ import com.agentos.auth.HumanIdentity;
 import com.agentos.common.api.ApiResponse;
 import com.agentos.knowledge.application.KnowledgeDocuments;
 import com.agentos.knowledge.application.KnowledgeMissionAssignments;
+import com.agentos.knowledge.application.KnowledgeUrlImport;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -29,13 +30,41 @@ public class KnowledgeController {
   public record Edit(
       int expectedRevision, String title, KnowledgeDocuments.Format format, String content) {}
 
+  public record ImportRequest(String url) {}
+
   private final KnowledgeDocuments documents;
+  private final KnowledgeUrlImport urlImport;
   private final KnowledgeMissionAssignments assignments;
 
   public KnowledgeController(
-      KnowledgeDocuments documents, KnowledgeMissionAssignments assignments) {
+      KnowledgeDocuments documents,
+      KnowledgeMissionAssignments assignments,
+      KnowledgeUrlImport urlImport) {
     this.documents = documents;
     this.assignments = assignments;
+    this.urlImport = urlImport;
+  }
+
+  @PostMapping("/url-preview")
+  public ResponseEntity<ApiResponse<KnowledgeDocuments.Input>> urlPreview(
+      @PathVariable UUID org,
+      @AuthenticationPrincipal HumanIdentity actor,
+      @RequestBody ImportRequest input) {
+    return view(urlImport.preview(org, actor, input.url()));
+  }
+
+  @ExceptionHandler(KnowledgeUrlImport.Unavailable.class)
+  ResponseEntity<Void> sourceUnavailable() {
+    return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+        .header("Cache-Control", "no-store")
+        .build();
+  }
+
+  @ExceptionHandler(KnowledgeUrlImport.Disabled.class)
+  ResponseEntity<Void> urlImportDisabled() {
+    return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+        .header("Cache-Control", "no-store")
+        .build();
   }
 
   @GetMapping("/{id}/missions")

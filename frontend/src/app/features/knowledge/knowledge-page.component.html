@@ -131,6 +131,24 @@
               />
             </label>
             <label
+              >URL tài liệu
+              <input
+                type="url"
+                name="sourceUrl"
+                maxlength="2048"
+                [ngModel]="sourceUrl()"
+                (ngModelChange)="sourceUrl.set($event)"
+                [disabled]="busy()"
+              />
+            </label>
+            <button
+              type="button"
+              (click)="importUrl()"
+              [disabled]="busy() || !sourceUrl().trim()"
+            >
+              Nạp nội dung từ URL
+            </button>
+            <label
               >Nội dung
               <textarea
                 name="content"
