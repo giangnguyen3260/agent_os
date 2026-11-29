@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.agentos.auth.HumanIdentity;
+import com.agentos.knowledge.application.KnowledgeDocuments;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -36,11 +37,13 @@ import org.springframework.test.web.servlet.MockMvc;
 @TestPropertySource(
     properties = {
       "agentos.memory.retention.cleanup-enabled=true",
+      "agentos.knowledge.enabled=true",
       "agentos.memory.retention.delay-ms=3600000"
     })
 class MemoryIntegrationTest {
   @Autowired JdbcTemplate jdbc;
   @Autowired MemoryService memory;
+  @Autowired KnowledgeDocuments knowledge;
   @Autowired MemoryRetentionService retention;
   @Autowired MemoryRetentionScheduler scheduler;
   @Autowired MockMvc mvc;
@@ -213,6 +216,60 @@ class MemoryIntegrationTest {
         .andExpect(jsonPath("$.data.revision").value(1));
     mvc.perform(patch(path).with(auth).with(csrf()).contentType("application/json").content(body))
         .andExpect(status().isConflict());
+  }
+
+  @Test
+  void knowledgeTitlesSearchLiterallyAndDocumentsKeepTenantBoundHistory() {
+    var org = fixture();
+    var other = fixture();
+    var format = KnowledgeDocuments.Format.MARKDOWN;
+    var draft = new KnowledgeDocuments.Input("  Cẩm nang 100%  ", format, "# Introduction");
+    var source = knowledge.create(org.org(), org.actor(), draft);
+    knowledge.create(
+        org.org(), org.actor(), new KnowledgeDocuments.Input("Cẩm nang 1000", format, "Other"));
+    knowledge.create(other.org(), other.actor(), draft);
+    assertThat(knowledge.list(org.org(), org.actor(), "100%", false, null))
+        .extracting(KnowledgeDocuments.Summary::title)
+        .containsExactly("Cẩm nang 100%");
+    assertThat(knowledge.list(org.org(), org.actor(), "100%", false, source.id())).isEmpty();
+    assertThatThrownBy(() -> knowledge.get(other.org(), other.actor(), source.id()))
+        .isInstanceOf(KnowledgeDocuments.Missing.class);
+    assertThatThrownBy(() -> knowledge.get(org.org(), other.actor(), source.id()))
+        .isInstanceOf(AccessDeniedException.class);
+    var correction =
+        new KnowledgeDocuments.Input("Cẩm nang", format, "**New** <script>ignored</script>");
+    assertThat(
+            knowledge.edit(org.org(), org.actor(), source.id(), 1, correction).version().revision())
+        .isEqualTo(2);
+    assertThatThrownBy(() -> knowledge.edit(org.org(), org.actor(), source.id(), 1, draft))
+        .isInstanceOf(KnowledgeDocuments.Conflict.class);
+    assertThat(knowledge.archive(org.org(), org.actor(), source.id(), 2).archived()).isTrue();
+    assertThat(knowledge.list(org.org(), org.actor(), null, true, null))
+        .extracting(KnowledgeDocuments.Summary::id)
+        .containsExactly(source.id());
+    assertThat(knowledge.history(org.org(), org.actor(), source.id(), 3L))
+        .extracting(KnowledgeDocuments.Version::content)
+        .containsExactly(correction.content(), draft.content());
+  }
+
+  @Test
+  void knowledgeApiRequiresCsrfAndDoesNotCacheContent() throws Exception {
+    var f = fixture();
+    String path = "/api/v1/organizations/" + f.org() + "/knowledge/documents";
+    var auth = authentication(new UsernamePasswordAuthenticationToken(f.actor(), null, List.of()));
+    String body = "{\"title\":\"Reference\",\"format\":\"TEXT\",\"content\":\"Private material\"}";
+    mvc.perform(post(path).with(auth).contentType("application/json").content(body))
+        .andExpect(status().isForbidden());
+    mvc.perform(post(path).with(auth).with(csrf()).contentType("application/json").content(body))
+        .andExpect(status().isCreated())
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.data.version.content").value("Private material"));
+    mvc.perform(get(path).with(auth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data[0].content").doesNotExist());
+    jdbc.update(
+        "update organization_memberships set role='MEMBER' where organization_id=?", f.org());
+    mvc.perform(get(path).with(auth)).andExpect(status().isForbidden());
   }
 
   @Test

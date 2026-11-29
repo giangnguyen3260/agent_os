@@ -1,11 +1,11 @@
 package com.agentos.memory.application;
 
 import com.agentos.auth.HumanIdentity;
+import com.agentos.auth.OrganizationAdminAccess;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -55,7 +55,7 @@ where e.organization_id=?
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public List<Entry> list(UUID org, HumanIdentity actor, Scope scope, UUID after) {
-    admin(org, actor, false);
+    OrganizationAdminAccess.require(jdbc, org, actor, false);
     String scopeFilter = scope == null ? "" : " and e.scope=?";
     String cursor = after == null ? "" : " and e.id>?";
     var args = new java.util.ArrayList<Object>();
@@ -69,13 +69,13 @@ where e.organization_id=?
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public Entry get(UUID org, HumanIdentity actor, UUID id) {
-    admin(org, actor, false);
+    OrganizationAdminAccess.require(jdbc, org, actor, false);
     return current(org, id);
   }
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public List<Version> history(UUID org, HumanIdentity actor, UUID id, long before) {
-    admin(org, actor, false);
+    OrganizationAdminAccess.require(jdbc, org, actor, false);
     current(org, id);
     return jdbc.query(
         """
@@ -91,7 +91,7 @@ where e.organization_id=?
 
   @Transactional
   public Entry create(UUID org, HumanIdentity actor, Create command) {
-    admin(org, actor, true);
+    OrganizationAdminAccess.require(jdbc, org, actor, true);
     if (command == null || command.scope() == null)
       throw new IllegalArgumentException("Memory scope is required");
     String content = content(command.content());
@@ -118,7 +118,7 @@ values(?,?,?,?,?,?,?,1)
 
   @Transactional
   public Entry revise(UUID org, HumanIdentity actor, UUID id, long expected, String value) {
-    admin(org, actor, true);
+    OrganizationAdminAccess.require(jdbc, org, actor, true);
     String content = content(value);
     advance(org, id, expected, false);
     append(org, id, expected + 1, content, actor);
@@ -127,7 +127,7 @@ values(?,?,?,?,?,?,?,1)
 
   @Transactional
   public Entry archive(UUID org, HumanIdentity actor, UUID id, long expected) {
-    admin(org, actor, true);
+    OrganizationAdminAccess.require(jdbc, org, actor, true);
     Entry previous = current(org, id);
     advance(org, id, expected, true);
     append(org, id, expected + 1, previous.content(), actor);
@@ -187,32 +187,5 @@ values(?,?,?,?,?,?,?,1)
     if (value == null || value.isBlank() || value.length() > 8000 || value.indexOf(0) >= 0)
       throw new IllegalArgumentException("Invalid memory content");
     return value;
-  }
-
-  void admin(UUID org, HumanIdentity actor, boolean lock) {
-    String suffix = lock ? " for update" : "";
-    if (actor == null
-        || jdbc.query(
-                "select id from organizations where id=?" + suffix,
-                (rs, n) -> rs.getObject(1, UUID.class),
-                org)
-            .isEmpty()
-        || jdbc.query(
-                "select id from human_accounts where id=? and enabled=true and credential_version=?"
-                    + suffix,
-                (rs, n) -> rs.getObject(1, UUID.class),
-                actor.id(),
-                actor.credentialVersion())
-            .isEmpty()
-        || jdbc.query(
-                "select role from organization_memberships where organization_id=? and account_id=?"
-                    + " and role='ADMIN'"
-                    + suffix,
-                (rs, n) -> rs.getString(1),
-                org,
-                actor.id())
-            .isEmpty()) {
-      throw new AccessDeniedException("Request denied");
-    }
   }
 }

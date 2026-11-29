@@ -1,0 +1,190 @@
+<main [attr.aria-busy]="busy()">
+  <a [routerLink]="['/workspace', org(), 'dashboard']">Về tổng quan</a>
+  <h1>Kho tài liệu kiến thức</h1>
+  @if (busy()) {
+    <p role="status">Đang xử lý…</p>
+  }
+  @if (error()) {
+    <p role="alert" class="error">{{ error() }}</p>
+  }
+  @if (notice()) {
+    <p role="status">{{ notice() }}</p>
+  }
+  @if (!available()) {
+    <button (click)="load()" [disabled]="busy()">Kiểm tra lại</button>
+  } @else {
+    <section aria-labelledby="document-list">
+      <h2 id="document-list">Tài liệu</h2>
+      <form (ngSubmit)="load()">
+        <label>
+          Tìm theo tiêu đề
+          <input
+            name="search"
+            [ngModel]="search()"
+            (ngModelChange)="search.set($event)"
+            maxlength="200"
+            [disabled]="busy()"
+          />
+        </label>
+        <div class="actions">
+          <button type="submit" [disabled]="busy()">Tìm / tải lại</button>
+          <button
+            type="button"
+            (click)="load(false, !archived())"
+            [disabled]="busy()"
+          >
+            {{
+              archived() ? 'Xem tài liệu đang dùng' : 'Xem tài liệu đã lưu trữ'
+            }}
+          </button>
+          <button
+            type="button"
+            (click)="createDraft()"
+            [disabled]="busy() || (uncertain() && !selected())"
+          >
+            Tạo tài liệu
+          </button>
+        </div>
+      </form>
+      <ul class="entries">
+        @for (item of documents(); track item.id) {
+          <li>
+            <button (click)="open(item.id)" [disabled]="busy()">
+              <strong>{{ item.title }}</strong>
+              <small>{{ item.format }} · Phiên bản {{ item.revision }}</small>
+            </button>
+          </li>
+        } @empty {
+          <li>
+            {{
+              archived()
+                ? 'Không có tài liệu đã lưu trữ phù hợp.'
+                : 'Không có tài liệu đang dùng phù hợp.'
+            }}
+          </li>
+        }
+      </ul>
+      @if (cursor()) {
+        <button (click)="load(true)" [disabled]="busy()">
+          Xem thêm tài liệu
+        </button>
+      }
+    </section>
+    @if (editor()) {
+      <section aria-labelledby="document-editor">
+        <h2 id="document-editor">
+          {{ selected() ? 'Chi tiết tài liệu' : 'Tạo tài liệu mới' }}
+        </h2>
+        @if (selected(); as doc) {
+          <p>
+            Phiên bản {{ doc.version.revision
+            }}{{ doc.archived ? ' · Đã lưu trữ' : '' }}
+          </p>
+          <div class="actions">
+            <button (click)="open(doc.id)" [disabled]="busy()">
+              Tải lại tài liệu
+            </button>
+            <button (click)="history()" [disabled]="busy()">
+              Xem lịch sử phiên bản
+            </button>
+          </div>
+        }
+        @if (selected()?.archived) {
+          <h3>{{ draft().title }}</h3>
+          <p class="content">{{ draft().content }}</p>
+        } @else {
+          <form (ngSubmit)="save()">
+            <label
+              >Tiêu đề
+              <input
+                name="title"
+                [ngModel]="draft().title"
+                (ngModelChange)="setField('title', $event)"
+                maxlength="200"
+                [disabled]="busy()"
+                required
+              />
+            </label>
+            <label
+              >Định dạng
+              <select
+                name="format"
+                [ngModel]="draft().format"
+                (ngModelChange)="setField('format', $event)"
+                [disabled]="busy()"
+              >
+                <option value="TEXT">Văn bản</option>
+                <option value="MARKDOWN">Markdown</option>
+              </select>
+            </label>
+            <label
+              >Nhập nội dung từ tệp UTF-8
+              <input
+                type="file"
+                accept=".txt,.md,.markdown"
+                [disabled]="busy()"
+                (change)="
+                  $any($event.target).files[0] &&
+                    importFile($any($event.target).files[0]);
+                  $any($event.target).value = ''
+                "
+              />
+            </label>
+            <label
+              >Nội dung
+              <textarea
+                name="content"
+                rows="12"
+                [ngModel]="draft().content"
+                (ngModelChange)="setField('content', $event)"
+                maxlength="32000"
+                [disabled]="busy()"
+                required
+              ></textarea>
+            </label>
+            <button type="submit" [disabled]="busy() || !canSave()">
+              {{ selected() ? 'Lưu phiên bản mới' : 'Lưu tài liệu' }}
+            </button>
+          </form>
+          @if (selected()) {
+            <div class="actions">
+              <label class="checkbox">
+                <input
+                  type="checkbox"
+                  [ngModel]="confirmed()"
+                  (ngModelChange)="confirmed.set($event)"
+                  [disabled]="busy() || uncertain()"
+                />
+                Xác nhận lưu trữ tài liệu
+              </label>
+              <button
+                (click)="archive()"
+                [disabled]="busy() || uncertain() || !confirmed()"
+              >
+                Lưu trữ
+              </button>
+            </div>
+          }
+        }
+        @if (versions().length) {
+          <h3>Lịch sử phiên bản</h3>
+          @for (version of versions(); track version.revision) {
+            <details>
+              <summary>
+                Phiên bản {{ version.revision }} · {{ version.title }}
+              </summary>
+              <p>{{ version.format }} · {{ version.createdAt }}</p>
+              <p>Cập nhật bởi {{ version.actorId }}</p>
+              <p class="content">{{ version.content }}</p>
+            </details>
+          }
+          @if (historyCursor() !== null) {
+            <button (click)="history(true)" [disabled]="busy()">
+              Xem phiên bản cũ hơn
+            </button>
+          }
+        }
+      </section>
+    }
+  }
+</main>
