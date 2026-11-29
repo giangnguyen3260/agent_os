@@ -189,7 +189,7 @@ values(?,?,?,?,?,?,?,1)
     return value;
   }
 
-  private void admin(UUID org, HumanIdentity actor, boolean lock) {
+  void admin(UUID org, HumanIdentity actor, boolean lock) {
     String suffix = lock ? " for update" : "";
     if (actor == null
         || jdbc.query(

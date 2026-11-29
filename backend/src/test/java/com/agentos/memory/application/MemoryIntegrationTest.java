@@ -5,8 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.agentos.auth.HumanIdentity;
@@ -20,6 +22,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest(
@@ -30,9 +33,16 @@ import org.springframework.test.web.servlet.MockMvc;
     })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+@TestPropertySource(
+    properties = {
+      "agentos.memory.retention.cleanup-enabled=true",
+      "agentos.memory.retention.delay-ms=3600000"
+    })
 class MemoryIntegrationTest {
   @Autowired JdbcTemplate jdbc;
   @Autowired MemoryService memory;
+  @Autowired MemoryRetentionService retention;
+  @Autowired MemoryRetentionScheduler scheduler;
   @Autowired MockMvc mvc;
 
   record Fixture(UUID org, UUID team, HumanIdentity actor) {}
@@ -107,6 +117,102 @@ class MemoryIntegrationTest {
         "update organization_memberships set role='MEMBER' where organization_id=?", two.org());
     assertThatThrownBy(() -> memory.get(two.org(), two.actor(), entry.id()))
         .isInstanceOf(AccessDeniedException.class);
+  }
+
+  @Test
+  void archivedRetentionUsesArchiveAgeAndExplicitOrganizationPolicy() {
+    var f = fixture();
+    var other = fixture();
+    var archived =
+        new MemoryService.Create(
+            MemoryService.Scope.ORGANIZATION, null, null, null, null, "reference");
+    var expired = memory.create(f.org(), f.actor(), archived);
+    var current = memory.create(f.org(), f.actor(), archived);
+    var active = memory.create(f.org(), f.actor(), archived);
+    var foreign = memory.create(other.org(), other.actor(), archived);
+    memory.revise(f.org(), f.actor(), expired.id(), 1, "second");
+    memory.archive(f.org(), f.actor(), expired.id(), 2);
+    memory.archive(f.org(), f.actor(), current.id(), 1);
+    memory.archive(other.org(), other.actor(), foreign.id(), 1);
+    var old = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).minusDays(45);
+    for (UUID memoryId : List.of(expired.id(), active.id(), foreign.id())) {
+      jdbc.update("update memory_entry_versions set created_at=? where memory_id=?", old, memoryId);
+    }
+    // Age of a prior version never determines eligibility.
+    jdbc.update(
+        "update memory_entry_versions set created_at=? where memory_id=? and revision=1",
+        old,
+        current.id());
+
+    assertThat(retention.get(f.org(), f.actor()).archivedDays()).isNull();
+    assertThat(retention.purgeArchived(f.org())).isZero();
+    assertThat(
+            retention
+                .update(f.org(), f.actor(), new MemoryRetentionService.Update(60, 0))
+                .revision())
+        .isEqualTo(1);
+    assertThat(retention.purgeArchived(f.org())).isZero();
+    assertThatThrownBy(
+            () -> retention.update(f.org(), f.actor(), new MemoryRetentionService.Update(1, 0)))
+        .isInstanceOf(MemoryService.Conflict.class);
+    assertThatThrownBy(() -> retention.get(f.org(), other.actor()))
+        .isInstanceOf(AccessDeniedException.class);
+
+    retention.update(f.org(), f.actor(), new MemoryRetentionService.Update(30, 1));
+    scheduler.sweep();
+    assertThatThrownBy(() -> memory.get(f.org(), f.actor(), expired.id()))
+        .isInstanceOf(MemoryService.Missing.class);
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from memory_entry_versions where memory_id=?",
+                Integer.class,
+                expired.id()))
+        .isZero();
+    assertThat(memory.get(f.org(), f.actor(), current.id()).archived()).isTrue();
+    assertThat(memory.get(f.org(), f.actor(), active.id()).archived()).isFalse();
+    assertThat(memory.get(other.org(), other.actor(), foreign.id()).archived()).isTrue();
+    assertThat(retention.purgeArchived(f.org())).isZero();
+
+    assertThat(
+            retention
+                .update(f.org(), f.actor(), new MemoryRetentionService.Update(null, 2))
+                .revision())
+        .isEqualTo(3);
+    assertThat(retention.get(f.org(), f.actor()).archivedDays()).isNull();
+  }
+
+  @Test
+  void retentionHttpRequiresCsrfAndRejectsAmbiguousNumbers() throws Exception {
+    var f = fixture();
+    String path = "/api/v1/organizations/" + f.org() + "/memory/retention";
+    var auth = authentication(new UsernamePasswordAuthenticationToken(f.actor(), null, List.of()));
+    String body = "{\"archivedDays\":30,\"expectedRevision\":0}";
+    mvc.perform(get(path).with(auth))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.data.revision").value(0));
+    mvc.perform(patch(path).with(auth).contentType("application/json").content(body))
+        .andExpect(status().isForbidden());
+    mvc.perform(
+            patch(path)
+                .with(auth)
+                .with(csrf())
+                .contentType("application/json")
+                .content(body.replace("30", "1.2")))
+        .andExpect(status().isBadRequest());
+    mvc.perform(
+            patch(path)
+                .with(auth)
+                .with(csrf())
+                .contentType("application/json")
+                .content(body.replace("30", "30,\"archivedDays\":1")))
+        .andExpect(status().isBadRequest());
+    mvc.perform(patch(path).with(auth).with(csrf()).contentType("application/json").content(body))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.archivedDays").value(30))
+        .andExpect(jsonPath("$.data.revision").value(1));
+    mvc.perform(patch(path).with(auth).with(csrf()).contentType("application/json").content(body))
+        .andExpect(status().isConflict());
   }
 
   @Test
