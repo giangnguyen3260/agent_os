@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.agentos.auth.HumanIdentity;
+import com.agentos.knowledge.application.KnowledgeDocuments;
+import com.agentos.knowledge.application.KnowledgeMissionAssignments;
 import com.agentos.memory.application.MemoryService;
 import com.agentos.mission.application.MissionPlanReviewService;
 import java.nio.charset.StandardCharsets;
@@ -29,6 +31,8 @@ import org.springframework.test.web.servlet.MockMvc;
 @ActiveProfiles("test")
 class ExecutionDependencyContextIntegrationTest {
   @Autowired JdbcTemplate jdbc;
+  @Autowired KnowledgeDocuments knowledge;
+  @Autowired KnowledgeMissionAssignments assignments;
   @Autowired MissionPlanReviewService service;
   @Autowired MockMvc mvc;
 
@@ -184,6 +188,50 @@ class ExecutionDependencyContextIntegrationTest {
                 jdbc, scope.org(), scope.team(), scope.mission(), otherTask, UUID.randomUUID()))
         .contains("foreign task")
         .doesNotContain("agent reference", "updated reference");
+  }
+
+  @Test
+  void missionKnowledgeIsScopedBoundedAndExcludesArchivedDocuments() throws Exception {
+    var scope = fixture();
+    var other = fixture();
+    var target = new KnowledgeMissionAssignments.Target(scope.team(), scope.mission());
+    var foreign = new KnowledgeMissionAssignments.Target(other.team(), other.mission());
+    var source =
+        knowledge.create(
+            scope.org(),
+            scope.human(),
+            new KnowledgeDocuments.Input(
+                "Guide", KnowledgeDocuments.Format.MARKDOWN, "🌱".repeat(401)));
+    var hidden =
+        knowledge.create(
+            scope.org(),
+            scope.human(),
+            new KnowledgeDocuments.Input(
+                "Hidden", KnowledgeDocuments.Format.TEXT, "Hidden material"));
+    assertThatThrownBy(() -> assignments.attach(scope.org(), scope.human(), source.id(), foreign))
+        .isInstanceOf(KnowledgeDocuments.Missing.class);
+    assertThatThrownBy(() -> assignments.attach(other.org(), other.human(), source.id(), foreign))
+        .isInstanceOf(KnowledgeDocuments.Missing.class);
+    assignments.attach(scope.org(), scope.human(), source.id(), target);
+    assertThat(assignments.attach(scope.org(), scope.human(), source.id(), target)).hasSize(1);
+    assignments.attach(scope.org(), scope.human(), hidden.id(), target);
+    knowledge.archive(scope.org(), scope.human(), hidden.id(), 1);
+    var captured =
+        ExecutionKnowledgeContext.capture(jdbc, scope.org(), scope.team(), scope.mission());
+    var refs =
+        new com.fasterxml.jackson.databind.ObjectMapper()
+            .readTree(captured.substring(captured.indexOf('\n') + 1));
+    assertThat(refs.size()).isEqualTo(1);
+    assertThat(refs.path(0).path("excerpt").asText()).isEqualTo("🌱".repeat(400));
+    assertThat(refs.path(0).path("truncated").asBoolean()).isTrue();
+    assertThat(ExecutionKnowledgeContext.capture(jdbc, other.org(), other.team(), other.mission()))
+        .isNull();
+    assertThat(ExecutionKnowledgeContext.capture(jdbc, scope.org(), other.team(), scope.mission()))
+        .isNull();
+
+    assignments.detach(scope.org(), scope.human(), source.id(), target);
+    assertThat(ExecutionKnowledgeContext.capture(jdbc, scope.org(), scope.team(), scope.mission()))
+        .isNull();
   }
 
   MissionPlanReviewService.Review read(Scope s) {
@@ -367,11 +415,13 @@ class ExecutionDependencyContextIntegrationTest {
     var messages = new java.util.ArrayList<com.agentos.model.application.ModelMessage>();
     var memory =
         ExecutionMemoryContext.capture(jdbc, s.org(), s.team(), s.mission(), task, s.agent());
+    var references = ExecutionKnowledgeContext.capture(jdbc, s.org(), s.team(), s.mission());
     messages.add(
         new com.agentos.model.application.ModelMessage(
             "system",
             "Writer instructions"
                 + (memory == null ? "" : "\n" + ExecutionMemoryContext.INSTRUCTION)
+                + (references == null ? "" : "\n" + ExecutionKnowledgeContext.INSTRUCTION)
                 + (captured.count() > 0
                     ? "\n" + ExecutionDependencyContextStore.INSTRUCTION
                     : "")));
@@ -380,6 +430,8 @@ class ExecutionDependencyContextIntegrationTest {
       messages.add(new com.agentos.model.application.ModelMessage("user", captured.json()));
     if (memory != null)
       messages.add(new com.agentos.model.application.ModelMessage("user", memory));
+    if (references != null)
+      messages.add(new com.agentos.model.application.ModelMessage("user", references));
     messages.add(new com.agentos.model.application.ModelMessage("user", "Current task"));
     return com.agentos.model.infrastructure.OpenAiTextTransport.prepare(
         new com.agentos.model.application.ModelRequest(
@@ -688,12 +740,24 @@ class ExecutionDependencyContextIntegrationTest {
                 b,
                 null,
                 "Reference for dependent task"));
+    var guide =
+        knowledge.create(
+            s.org(),
+            s.human(),
+            new KnowledgeDocuments.Input(
+                "Guide", KnowledgeDocuments.Format.TEXT, "Mission reference"));
+    assignments.attach(
+        s.org(),
+        s.human(),
+        guide.id(),
+        new KnowledgeMissionAssignments.Target(s.team(), s.mission()));
     UUID dispatch =
         new org.springframework.transaction.support.TransactionTemplate(manager)
             .execute(tx -> saveDispatch(s, b, captured));
     contexts(true).requireFresh(s.org(), run(s, b), dispatch);
     var messages = mapper.readTree(body(s, b, captured)).path("messages");
-    assertThat(messages.size()).isEqualTo(4);
+    assertThat(messages.size()).isEqualTo(5);
+    assertThat(messages.get(3).path("content").asText()).contains("Mission reference");
     assertThat(messages.get(2).path("role").asText()).isEqualTo("user");
     assertThat(messages.get(2).path("content").asText()).contains("Reference for dependent task");
     assertThat(messages.get(0).path("content").asText())

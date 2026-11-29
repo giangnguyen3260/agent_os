@@ -13,4 +13,15 @@ The library belongs to one organization. It supports literal case-insensitive ti
 | PATCH `/{id}` | Replace title, format and content with an `expectedRevision`. |
 | DELETE `/{id}` | Archive with `expectedRevision` in the query string. History stays readable. |
 
-Mutating requests require CSRF. Stale revisions return HTTP 409. Archive is irreversible through this API and adds the final version to the existing history. Knowledge documents have their own storage and are outside the archived Memory cleanup policy. Repository and URL connectors, binary files, and retrieval into agent execution remain separate deliverables.
+Mutating requests require CSRF. Stale revisions return HTTP 409. Archive is irreversible through this API and adds the final version to the existing history. Knowledge documents have their own storage and are outside the archived Memory cleanup policy. Repository and URL connectors and binary files remain separate deliverables.
+
+## Mission references in OpenAI execution
+
+In a document's **Mission dùng tài liệu** section, an administrator can attach the saved document to a Mission by Team and Mission IDs. A Mission holds up to eight document links and each document can link to up to 50 Missions. Archived documents cannot be newly attached, and existing links can be removed at any time.
+
+- `GET /{id}/missions` reads the document's links.
+- `PUT /{id}/missions/{mission}?teamId={team}` attaches the document and `DELETE` on the same path detaches it. Both operations require CSRF and can be repeated safely.
+
+Set `agentos.execution.knowledge-context.enabled=true` to include the latest active versions of linked documents in OpenAI Task and Run preflight. The exact organization, Team and Mission come from the saved execution. Each reference includes document ID, title, format, revision and up to 400 Unicode code points from the beginning of the document, with a truncation marker. References are ordered by document ID and packed into a 4 KiB UTF-8 envelope. A reference that would exceed the envelope is skipped. The provider's existing aggregate request size limits still apply.
+
+The administrator sees exactly which excerpts will be sent. A change to those excerpts or revisions before confirmation invalidates the preview. Once approved, the exact request is retained as part of the execution record. Detaching or archiving a document affects new previews. The feature defaults off. External connectors and search across document bodies remain separate deliverables.

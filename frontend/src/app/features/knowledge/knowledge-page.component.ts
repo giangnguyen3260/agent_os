@@ -36,6 +36,11 @@ interface Summary {
   revision: number;
   format: Format;
 }
+interface Assignment {
+  teamId: string;
+  missionId: string;
+  missionTitle: string;
+}
 const emptyDraft = (): Draft => ({title: '', format: 'TEXT', content: ''});
 
 @Component({
@@ -65,6 +70,10 @@ export class KnowledgePageComponent {
   readonly uncertain = signal(false);
   readonly versions = signal<Version[]>([]);
   readonly historyCursor = signal<number | null>(null);
+  readonly assignments = signal<Assignment[] | null>(null);
+  readonly assignmentTeam = signal('');
+  readonly assignmentMission = signal('');
+  readonly validId = uuid;
   private searchApplied = '';
   private generation = 0;
 
@@ -109,6 +118,9 @@ export class KnowledgePageComponent {
     );
     this.versions.set([]);
     this.historyCursor.set(null);
+    this.assignments.set(null);
+    this.assignmentTeam.set('');
+    this.assignmentMission.set('');
     this.uncertain.set(false);
     this.confirmed.set(false);
   }
@@ -289,29 +301,108 @@ export class KnowledgePageComponent {
       void this.mutate('DELETE');
   }
 
+  loadAssignments() {
+    const document = this.selected();
+    if (!document) return;
+    return this.run(async (base, active) => {
+      const {data} = await this.request<Assignment[]>(
+        'GET',
+        `${base}/${document.id}/missions`,
+      );
+      if (active()) this.assignments.set(data);
+    });
+  }
+
+  assign() {
+    const document = this.selected();
+    const team = this.assignmentTeam().trim();
+    const mission = this.assignmentMission().trim();
+    if (!document || document.archived || !uuid(team) || !uuid(mission)) return;
+    return this.changeAssignment('PUT', document.id, team, mission);
+  }
+
+  detach(assignment: Assignment) {
+    const document = this.selected();
+    if (!document) return;
+    return this.changeAssignment(
+      'DELETE',
+      document.id,
+      assignment.teamId,
+      assignment.missionId,
+    );
+  }
+
+  private changeAssignment(
+    method: 'PUT' | 'DELETE',
+    document: string,
+    team: string,
+    mission: string,
+  ) {
+    return this.run(async (base, active) => {
+      const headers = await this.csrfHeaders();
+      if (!active()) return;
+      try {
+        const {data} = await this.request<Assignment[]>(
+          method,
+          `${base}/${document}/missions/${mission}`,
+          {
+            params: {teamId: team},
+            headers,
+          },
+        );
+        if (!active()) return;
+        this.assignments.set(data);
+        this.assignmentTeam.set('');
+        this.assignmentMission.set('');
+        this.notice.set(
+          method === 'PUT'
+            ? 'Đã gắn tài liệu vào Mission.'
+            : 'Đã gỡ tài liệu khỏi Mission.',
+        );
+      } catch (error) {
+        if (!active()) return;
+        const status = error instanceof HttpErrorResponse ? error.status : 0;
+        if (status === 401 || status === 403) throw error;
+        this.assignments.set(null);
+        this.error.set(
+          status === 409
+            ? 'Tài liệu đã lưu trữ hoặc đã đạt giới hạn liên kết. Hãy tải lại danh sách Mission.'
+            : status === 404
+              ? 'Không tìm thấy tài liệu hoặc Mission thuộc Team này.'
+              : 'Chưa xác nhận được liên kết. Hãy tải lại danh sách Mission.',
+        );
+      }
+    });
+  }
+
+  private async csrfHeaders() {
+    const {data: csrf} = await this.request<{
+      headerName: string;
+      token: string;
+    }>('GET', '/api/v1/auth/csrf');
+    if (
+      csrf.headerName !== 'X-CSRF-TOKEN' ||
+      !csrf.token ||
+      csrf.token.length > 4096 ||
+      /[\r\n]/.test(csrf.token)
+    )
+      throw new Error('Invalid CSRF token');
+    return {[csrf.headerName]: csrf.token};
+  }
+
   private mutate(method: 'POST' | 'PATCH' | 'DELETE') {
     const document = this.selected();
     const draft = this.draft();
     return this.run(async (base, active) => {
-      const {data: csrf} = await this.request<{
-        headerName: string;
-        token: string;
-      }>('GET', '/api/v1/auth/csrf');
+      const headers = await this.csrfHeaders();
       if (!active()) return;
-      if (
-        csrf.headerName !== 'X-CSRF-TOKEN' ||
-        !csrf.token ||
-        csrf.token.length > 4096 ||
-        /[\r\n]/.test(csrf.token)
-      )
-        throw new Error('Invalid CSRF token');
       const expectedRevision = document?.version.revision ?? 0;
       try {
         const {data} = await this.request<Document>(
           method,
           document ? `${base}/${document.id}` : base,
           {
-            headers: {[csrf.headerName]: csrf.token},
+            headers,
             body:
               method === 'PATCH'
                 ? {...draft, expectedRevision}
