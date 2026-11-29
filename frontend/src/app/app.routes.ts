@@ -30,6 +30,14 @@ import {approvalDetailNavigationGuard} from './features/approvals/approval-navig
 
 export const routes: Routes = [
   {
+    path: 'workspace/:id/memory',
+    canActivate: [authGuard],
+    loadComponent: () =>
+      import('./features/memory/memory-page.component').then(
+        m => m.MemoryPageComponent,
+      ),
+  },
+  {
     path: 'workspace/:id/execution-runs/:runId/unsent-recovery',
     canActivate: [authGuard],
     canDeactivate: [(component: {canLeave(): boolean}) => component.canLeave()],

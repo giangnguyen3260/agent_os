@@ -73,6 +73,11 @@ import {
               [routerLink]="['/workspace', context.id, 'members']"
               >Thành viên & quyền</a
             >
+            <a
+              class="button secondary auth-action"
+              [routerLink]="['/workspace', context.id, 'memory']"
+              >Quản lý Memory</a
+            >
           }
         }
         <a class="button secondary auth-action" routerLink="/workspace"
