@@ -112,8 +112,36 @@ interface Receipt {
       </p>
     </details>
     <p role="status">{{ busy() ? 'Đang kiểm tra…' : message() }}</p>
+    @if (!pending()) {
+      <details>
+        <summary>Tra cứu biên nhận nhập kế hoạch</summary>
+        <label
+          >Mã lệnh nhập kế hoạch
+          <input #key autocomplete="off" [disabled]="busy()" />
+        </label>
+        <button (click)="readHistoricalReceipt(key.value)" [disabled]="busy()">
+          Tra cứu biên nhận
+        </button>
+        <p aria-live="polite">{{ historicalMessage() }}</p>
+        @if (historicalReceipt(); as saved) {
+          <h2>Biên nhận nhập {{ entries(saved.taskIds).length }} Task</h2>
+          <p>
+            Run nguồn {{ saved.sourceRunId }} · Snapshot
+            {{ saved.snapshotSha256 }}
+          </p>
+          @for (item of entries(saved.taskIds); track item[0]) {
+            <p>
+              <a [routerLink]="[...workspace().slice(0,-1),'tasks',item[1]]">{{
+                item[0]
+              }}</a>
+            </p>
+          }
+        }
+      </details>
+    }
     @if (receipt(); as saved) {
       <h2>Đã nhập {{ entries(saved.taskIds).length }} Task</h2>
+      <p>Mã lệnh: {{ saved.idempotencyKey }}</p>
       <p>
         {{
           saved.origin === 'AGENT_OUTPUT'
@@ -311,6 +339,8 @@ export class MissionPlanProposalComponent {
   readonly preview = signal<Preview | null>(null);
   readonly pending = signal<Command | null>(null);
   readonly receipt = signal<Receipt | null>(null);
+  readonly historicalReceipt = signal<Receipt | null>(null);
+  readonly historicalMessage = signal('');
   private epoch = 0;
   private reviewedAt = 0;
   private pendingReview: Preview | null = null;
@@ -343,6 +373,8 @@ export class MissionPlanProposalComponent {
     this.pendingReview = null;
     this.uncertainApply = false;
     this.receipt.set(null);
+    this.historicalReceipt.set(null);
+    this.historicalMessage.set('');
     this.sourceText.set('');
     this.sourceRun = '';
     this.proposalText = '';
@@ -757,6 +789,60 @@ export class MissionPlanProposalComponent {
       'Đã tạo toàn bộ Task DRAFT. Chưa duyệt kế hoạch hoặc thực thi.',
     );
   }
+  async readHistoricalReceipt(input: string) {
+    if (this.busy() || this.pending()) return;
+    this.historicalReceipt.set(null);
+    const key = input.trim().toLowerCase();
+    if (!uuid(key)) {
+      this.historicalMessage.set('Nhập mã lệnh UUID hợp lệ.');
+      return;
+    }
+    this.historicalMessage.set('');
+    const generation = ++this.epoch;
+    this.busy.set(true);
+    try {
+      await this.admin();
+      if (generation !== this.epoch) return;
+      const data = await this.fetchReceipt(key);
+      if (generation !== this.epoch) return;
+      const ids = Object.values(data?.taskIds ?? {});
+      if (
+        !this.scope(data) ||
+        data.idempotencyKey !== key ||
+        data.executionAuthorized !== false ||
+        !uuid(data.sourceRunId) ||
+        !/^[0-9a-f]{64}$/.test(data.snapshotSha256) ||
+        !ids.length ||
+        ids.length > 20 ||
+        ids.some(id => !uuid(id)) ||
+        new Set(ids).size !== ids.length
+      )
+        throw new Error('Invalid receipt');
+      this.historicalReceipt.set(data);
+    } catch (error) {
+      if (generation !== this.epoch) return;
+      if (
+        error instanceof HttpErrorResponse &&
+        [401, 403].includes(error.status)
+      )
+        this.fail(error);
+      this.historicalMessage.set(
+        'Không tìm thấy biên nhận hoặc không thể xác nhận quyền tra cứu.',
+      );
+    } finally {
+      if (generation === this.epoch) this.busy.set(false);
+    }
+  }
+  private async fetchReceipt(key: string) {
+    const {data} = await firstValueFrom(
+      this.http
+        .get<{
+          data: {receipt: Receipt};
+        }>(this.base() + '/receipt', {params: {idempotencyKey: key}})
+        .pipe(timeout(20000)),
+    );
+    return data?.receipt;
+  }
   async readReceipt() {
     const command = this.pending();
     if (!command || this.busy()) return;
@@ -765,18 +851,9 @@ export class MissionPlanProposalComponent {
     try {
       await this.admin();
       if (generation !== this.epoch) return;
-      const {data} = await firstValueFrom(
-        this.http
-          .get<{
-            data: {receipt: Receipt};
-          }>(this.base() + '/receipt', {
-            params: {idempotencyKey: command.idempotencyKey},
-          })
-          .pipe(timeout(20000)),
-      );
+      const receipt = await this.fetchReceipt(command.idempotencyKey);
       if (generation !== this.epoch) return;
-      if (!data?.receipt) throw new Error('Missing receipt');
-      this.acceptReceipt(data.receipt, command);
+      this.acceptReceipt(receipt, command);
     } catch (error) {
       if (generation !== this.epoch) return;
       if (
@@ -849,6 +926,7 @@ export class MissionPlanProposalComponent {
   }
   @HostListener('window:focus') focus() {
     this.preview.set(null);
+    this.historicalReceipt.set(null);
     if (!this.busy() && !this.pending() && !this.receipt()) void this.load();
     else if (this.pending() && !this.busy())
       void this.admin().catch(e => this.fail(e));

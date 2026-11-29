@@ -563,4 +563,21 @@ test('accepted diamond graph admits all Runs and releases dependencies after exa
     }),
   ).toBeVisible();
   await expect(page.locator('article')).toHaveCount(4);
+  // A fresh page load has no retained command or reviewed proposal.
+  await page.goto(proposalPath);
+  await page.getByText('Tra cứu biên nhận nhập kế hoạch', {exact: true}).click();
+  await page
+    .getByLabel('Mã lệnh nhập kế hoạch', {exact: true})
+    .fill(recoveredReceipt.idempotencyKey);
+  await page.getByRole('button', {name: 'Tra cứu biên nhận', exact: true}).click();
+  const historicalHeading = page.getByRole('heading', {
+    name: 'Biên nhận nhập 4 Task',
+    exact: true,
+  });
+  await expect(historicalHeading).toBeVisible();
+  await expect(page.getByText(
+    'Run nguồn ' + recoveredReceipt.sourceRunId + ' · Snapshot ' + recoveredReceipt.snapshotSha256,
+    {exact: true},
+  )).toBeVisible();
+
 });

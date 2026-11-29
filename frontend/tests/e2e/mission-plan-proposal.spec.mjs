@@ -41,7 +41,13 @@ async function mock(page, options = {}) {
     else if(url.pathname.endsWith('/receipt')) {
       state.reads=(state.reads||0)+1;
       if(options.receiptMissing)return route.fulfill({status:409});
-      const command=state.posts[0];
+      const key = url.searchParams.get('idempotencyKey');
+      const command = state.posts[0] ?? (
+        key && key === options.historicalKey
+          ? {idempotencyKey: key, expectedFingerprint: 'd'.repeat(64)}
+          : null
+      );
+      if (!command || command.idempotencyKey !== key) return route.fulfill({status: 409});
       data={receipt:{organizationId:org,teamId:team,missionId:mission,idempotencyKey:command.idempotencyKey,sourceRunId:run,reviewedFingerprint:options.foreignReceipt?'0'.repeat(64):command.expectedFingerprint,snapshotSha256:'e'.repeat(64),origin:'AGENT_OUTPUT',intakeVersionBefore:'0',intakeVersionAfter:'1',taskIds:{a:'95170000-0000-4000-8000-000000000008',b:'95170000-0000-4000-8000-000000000009'},executionAuthorized:false}};
     }
     else if (url.pathname.endsWith('/plan-proposal'))
@@ -315,3 +321,16 @@ test('conflict after lost apply response preserves exact command through another
 
 test('receipt GET recovers lost apply without another POST',async({page})=>{const s=await mock(page,{uncertain:true});await source(page);await bind(page);await page.getByRole('button',{name:'Áp dụng thành Task DRAFT',exact:true}).click();await expect(page.getByRole('status')).toHaveText('Chưa xác định kết quả. Gửi lại đúng lệnh đang giữ để đối chiếu.');await page.getByRole('button',{name:'Tra cứu kết quả lệnh đang giữ',exact:true}).click();await expect(page.getByRole('heading',{name:'Đã nhập 2 Task',exact:true})).toBeVisible();expect(s.posts).toHaveLength(1);expect(s.reads).toBe(1);});
 for(const options of [{receiptMissing:true},{foreignReceipt:true}])test('unconfirmed receipt retains original command '+JSON.stringify(options),async({page})=>{const s=await mock(page,{uncertain:true,...options});await source(page);await bind(page);await page.getByRole('button',{name:'Áp dụng thành Task DRAFT',exact:true}).click();await expect(page.getByRole('status')).toHaveText('Chưa xác định kết quả. Gửi lại đúng lệnh đang giữ để đối chiếu.');await page.getByRole('button',{name:'Tra cứu kết quả lệnh đang giữ',exact:true}).click();await expect(page.getByRole('status')).toHaveText('Chưa xác nhận được biên nhận. Giữ nguyên mã lệnh; không tạo lệnh áp dụng mới.');await expect(page.getByRole('button',{name:'Tải lại điều kiện nhập',exact:true})).toBeDisabled();await page.getByRole('button',{name:'Gửi lại đúng lệnh áp dụng',exact:true}).click();await expect(page.getByRole('heading',{name:'Đã nhập 2 Task',exact:true})).toBeVisible();expect(s.posts).toHaveLength(2);expect(s.posts[1]).toEqual(s.posts[0]);});
+
+test('looks up an existing import after reload using only its command key', async ({page}) => {
+  const key = '95170000-0000-4000-8000-000000000099';
+  const state = await mock(page, {historicalKey: key});
+  await page.goto(path);
+  await page.reload();
+  await page.getByText('Tra cứu biên nhận nhập kế hoạch', {exact: true}).click();
+  await page.getByLabel('Mã lệnh nhập kế hoạch', {exact: true}).fill(key);
+  await page.getByRole('button', {name: 'Tra cứu biên nhận', exact: true}).click();
+  await expect(page.getByRole('heading', {name: 'Biên nhận nhập 2 Task'})).toBeVisible();
+  expect(state.reads).toBe(1);
+  expect(state.posts).toHaveLength(0);
+});
