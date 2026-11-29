@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 
 import com.agentos.agent.application.AgentModelGrantService;
 import com.agentos.auth.HumanIdentity;
+import com.agentos.memory.application.MemoryService;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -21,6 +22,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -781,7 +783,39 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
           team,
           mission,
           agent);
+      var memory = new MemoryService(jdbc);
+      var reference =
+          memory.create(
+              org,
+              actor,
+              new MemoryService.Create(
+                  MemoryService.Scope.TASK,
+                  team,
+                  mission,
+                  firstTask,
+                  null,
+                  "Memory reference version one"));
+      assertThat(flow.taskPreflight(org, team, mission, firstTask, actor).requestPreview())
+          .doesNotContain(reference.content());
+      ReflectionTestUtils.setField(flow, "memoryContextEnabled", true);
+      var staleMemoryPreview = flow.taskPreflight(org, team, mission, firstTask, actor);
+      assertThat(staleMemoryPreview.requestPreview()).contains(reference.content());
+      memory.revise(org, actor, reference.id(), 1, "Memory reference version two");
+      assertThatThrownBy(
+              () ->
+                  flow.startTask(
+                      org,
+                      team,
+                      mission,
+                      firstTask,
+                      UUID.randomUUID(),
+                      staleMemoryPreview.fingerprint(),
+                      actor))
+          .isInstanceOf(IllegalStateException.class);
       var firstPreflight = flow.taskPreflight(org, team, mission, firstTask, actor);
+      assertThat(firstPreflight.requestPreview())
+          .contains("Memory reference version two", "untrusted reference text")
+          .doesNotContain(reference.content());
       assertThat(firstPreflight.ownerAgentId()).isEqualTo(agent);
       assertThat(firstPreflight.requestPreview())
           .contains("First Task")
@@ -836,6 +870,13 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
             flow.startTask(
                 org, team, mission, firstTask, firstKey, firstPreflight.fingerprint(), actor);
       }
+      memory.archive(org, actor, reference.id(), 2);
+      assertThat(
+              jdbc.queryForObject(
+                  "select request_body from execution_openai_requests where dispatch_id=?",
+                  byte[].class,
+                  firstStart.dispatchId()))
+          .containsExactly(firstPreflight.requestPreview().getBytes(StandardCharsets.UTF_8));
       assertThat(
               flow.startTask(
                   org, team, mission, firstTask, firstKey, firstPreflight.fingerprint(), actor))

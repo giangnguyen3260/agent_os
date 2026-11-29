@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.agentos.auth.HumanIdentity;
+import com.agentos.memory.application.MemoryService;
 import com.agentos.mission.application.MissionPlanReviewService;
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -99,6 +101,89 @@ class ExecutionDependencyContextIntegrationTest {
         s.mission(),
         task,
         prerequisite);
+  }
+
+  @Test
+  void memoryUsesOnlyActiveCurrentRevisionsForMatchingExecutionScopes() throws Exception {
+    var scope = fixture();
+    var other = fixture();
+    var task = task(scope);
+    var otherTask = task(scope);
+    var memory = new MemoryService(jdbc);
+    var taskNote =
+        new MemoryService.Create(
+            MemoryService.Scope.TASK, scope.team(), scope.mission(), task, null, "task note");
+    var entry = memory.create(scope.org(), scope.human(), taskNote);
+    memory.revise(scope.org(), scope.human(), entry.id(), 1, "updated reference");
+    memory.create(
+        scope.org(),
+        scope.human(),
+        new MemoryService.Create(
+            MemoryService.Scope.AGENT, scope.team(), null, null, scope.agent(), "agent reference"));
+    memory.create(
+        scope.org(),
+        scope.human(),
+        new MemoryService.Create(
+            MemoryService.Scope.MISSION,
+            scope.team(),
+            scope.mission(),
+            null,
+            null,
+            "mission reference"));
+    memory.create(
+        scope.org(),
+        scope.human(),
+        new MemoryService.Create(
+            MemoryService.Scope.TEAM, scope.team(), null, null, null, "team reference"));
+    memory.create(
+        scope.org(),
+        scope.human(),
+        new MemoryService.Create(
+            MemoryService.Scope.ORGANIZATION, null, null, null, null, "organization reference"));
+    memory.create(
+        other.org(),
+        other.human(),
+        new MemoryService.Create(
+            MemoryService.Scope.ORGANIZATION, null, null, null, null, "foreign tenant"));
+    memory.create(
+        scope.org(),
+        scope.human(),
+        new MemoryService.Create(
+            MemoryService.Scope.TASK,
+            scope.team(),
+            scope.mission(),
+            otherTask,
+            null,
+            "foreign task"));
+    memory.create(
+        scope.org(),
+        scope.human(),
+        new MemoryService.Create(
+            MemoryService.Scope.TASK, scope.team(), scope.mission(), task, null, "ỗ".repeat(2500)));
+    var archived = memory.create(scope.org(), scope.human(), taskNote);
+    memory.archive(scope.org(), scope.human(), archived.id(), 1);
+
+    var context =
+        ExecutionMemoryContext.capture(
+            jdbc, scope.org(), scope.team(), scope.mission(), task, scope.agent());
+    var references =
+        new com.fasterxml.jackson.databind.ObjectMapper()
+            .readTree(context.substring(context.indexOf('\n') + 1));
+    assertThat(references)
+        .extracting(reference -> reference.path("content").asText())
+        .containsExactly(
+            "updated reference",
+            "agent reference",
+            "mission reference",
+            "team reference",
+            "organization reference");
+    assertThat(references.path(0).path("revision").asText()).isEqualTo("2");
+    assertThat(context.getBytes(StandardCharsets.UTF_8)).hasSizeLessThanOrEqualTo(4096);
+    assertThat(
+            ExecutionMemoryContext.capture(
+                jdbc, scope.org(), scope.team(), scope.mission(), otherTask, UUID.randomUUID()))
+        .contains("foreign task")
+        .doesNotContain("agent reference", "updated reference");
   }
 
   MissionPlanReviewService.Review read(Scope s) {
@@ -280,16 +365,21 @@ class ExecutionDependencyContextIntegrationTest {
 
   byte[] body(Scope s, UUID task, ExecutionDependencyContextStore.Captured captured) {
     var messages = new java.util.ArrayList<com.agentos.model.application.ModelMessage>();
+    var memory =
+        ExecutionMemoryContext.capture(jdbc, s.org(), s.team(), s.mission(), task, s.agent());
     messages.add(
         new com.agentos.model.application.ModelMessage(
             "system",
             "Writer instructions"
+                + (memory == null ? "" : "\n" + ExecutionMemoryContext.INSTRUCTION)
                 + (captured.count() > 0
                     ? "\n" + ExecutionDependencyContextStore.INSTRUCTION
                     : "")));
 
     if (captured.count() > 0)
       messages.add(new com.agentos.model.application.ModelMessage("user", captured.json()));
+    if (memory != null)
+      messages.add(new com.agentos.model.application.ModelMessage("user", memory));
     messages.add(new com.agentos.model.application.ModelMessage("user", "Current task"));
     return com.agentos.model.infrastructure.OpenAiTextTransport.prepare(
         new com.agentos.model.application.ModelRequest(
@@ -587,8 +677,25 @@ class ExecutionDependencyContextIntegrationTest {
             null));
     var captured = contexts(true).capture(s.org(), run(s, b));
     var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+    new MemoryService(jdbc)
+        .create(
+            s.org(),
+            s.human(),
+            new MemoryService.Create(
+                MemoryService.Scope.TASK,
+                s.team(),
+                s.mission(),
+                b,
+                null,
+                "Reference for dependent task"));
+    UUID dispatch =
+        new org.springframework.transaction.support.TransactionTemplate(manager)
+            .execute(tx -> saveDispatch(s, b, captured));
+    contexts(true).requireFresh(s.org(), run(s, b), dispatch);
     var messages = mapper.readTree(body(s, b, captured)).path("messages");
-    assertThat(messages.size()).isEqualTo(3);
+    assertThat(messages.size()).isEqualTo(4);
+    assertThat(messages.get(2).path("role").asText()).isEqualTo("user");
+    assertThat(messages.get(2).path("content").asText()).contains("Reference for dependent task");
     assertThat(messages.get(0).path("content").asText())
         .endsWith(ExecutionDependencyContextStore.INSTRUCTION);
     assertThat(messages.get(1).path("role").asText()).isEqualTo("user");

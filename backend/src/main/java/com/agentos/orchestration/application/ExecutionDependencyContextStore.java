@@ -315,7 +315,13 @@ final class ExecutionDependencyContextStore {
             || !input.provenanceSha256().matches("[0-9a-f]{64}")
             || !sha(input.content()).equals(input.outputSha256())) throw denied();
       var messages = json.readTree(body).path("messages");
-      if (messages.size() != (e.inputs().isEmpty() ? 2 : 3)
+      int baseMessageCount = e.inputs().isEmpty() ? 2 : 3;
+      var memory = messages.path(baseMessageCount - 1);
+      boolean hasMemory =
+          messages.size() == baseMessageCount + 1
+              && "user".equals(memory.path("role").asText())
+              && ExecutionMemoryContext.isReferenceMessage(memory.path("content").asText());
+      if (messages.size() != baseMessageCount && !hasMemory
           || !e.inputs().isEmpty()
               && (!"user".equals(messages.get(1).path("role").asText())
                   || !raw.equals(messages.get(1).path("content").asText())

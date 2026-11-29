@@ -94,6 +94,10 @@ public final class OpenAiExecutionFlow {
   private boolean dependencyContextEnabled;
 
   @org.springframework.beans.factory.annotation.Value(
+      "${agentos.execution.memory-context.enabled:false}")
+  private boolean memoryContextEnabled;
+
+  @org.springframework.beans.factory.annotation.Value(
       "${agentos.execution.unsent-recovery.enabled:false}")
   private boolean unsentRecoveryEnabled;
 
@@ -392,6 +396,7 @@ where d.organization_id=? and d.actor_id=? and d.idempotency_key=?
           // Reuse the standard Run admission and body storage; persist the exact task preflight for
           // replay.
           var prepared = prepare(org, run);
+          if (memoryContextEnabled && !prepared.sha().equals(p.model().sha())) throw unavailable();
           var started = start(org, run, 0, key, fingerprint(0, prepared), actor);
           jdbc.update(
               "update execution_openai_requests set preflight_sha256=? where dispatch_id=?",
@@ -438,17 +443,14 @@ where exists(select 1 from organizations o where o.id=t.organization_id and o.st
                           owner,
                           connection,
                           model,
-                          List.of(
-                              new ModelMessage(
-                                  "system",
-                                  rs.getString(11) + "\nOutput format: " + rs.getString(12)),
-                              new ModelMessage(
-                                  "user",
-                                  rs.getString(8)
-                                      + "\n"
-                                      + java.util.Objects.toString(rs.getString(9), "")
-                                      + "\nAcceptance criteria: "
-                                      + java.util.Objects.toString(rs.getString(10), ""))),
+                          messages(
+                              rs.getString(11),
+                              rs.getString(12),
+                              rs.getString(8),
+                              rs.getString(9),
+                              rs.getString(10),
+                              null,
+                              memory(org, team, mission, task, owner)),
                           settings.outputTokens()));
               var p = new Prepared(owner, connection, rs.getLong(6), model, body, sha(body), null);
               String hash =
@@ -488,7 +490,7 @@ where exists(select 1 from organizations o where o.id=t.organization_id and o.st
         jdbc.query(
             """
 select b.connection_id,c.credential_revision,b.model_id,p.owner_agent_id,r.mission_id,r.task_id,
-  t.title,t.description,t.acceptance_criteria,g.responsibilities,g.output_format
+  t.title,t.description,t.acceptance_criteria,g.responsibilities,g.output_format,r.team_id
 from execution_runs r
 join accepted_mission_plan_tasks p on p.organization_id=r.organization_id and p.team_id=r.team_id and p.mission_id=r.mission_id and p.plan_revision=r.plan_revision and p.task_id=r.task_id
 join tasks t on t.id=r.task_id
@@ -498,6 +500,7 @@ join agent_draft_config g on g.agent_id=p.owner_agent_id
 where r.organization_id=? and r.id=?
 """,
             (rs, n) -> {
+              UUID team = rs.getObject(12, UUID.class);
               var request =
                   new ModelRequest(
                       org,
@@ -513,18 +516,19 @@ where r.organization_id=? and r.id=?
                           rs.getString(7),
                           rs.getString(8),
                           rs.getString(9),
-                          context),
+                          context,
+                          memory(
+                              org,
+                              team,
+                              rs.getObject(5, UUID.class),
+                              rs.getObject(6, UUID.class),
+                              rs.getObject(4, UUID.class))),
                       settings.outputTokens());
               if (!settings.model().equals(request.model())) throw unavailable();
               if (!models.configurationGranted(
                   org, request.agentId(), request.providerId(), request.model()))
                 throw unavailable();
-              requireBudget(
-                  org,
-                  jdbc.queryForObject(
-                      "select team_id from execution_runs where id=?", UUID.class, run),
-                  request.missionId(),
-                  request.agentId());
+              requireBudget(org, team, request.missionId(), request.agentId());
               byte[] body = OpenAiTextTransport.prepare(request);
               return new Prepared(
                   request.agentId(),
@@ -541,20 +545,29 @@ where r.organization_id=? and r.id=?
     return rows.getFirst();
   }
 
+  private String memory(UUID org, UUID team, UUID mission, UUID task, UUID agent) {
+    return memoryContextEnabled
+        ? ExecutionMemoryContext.capture(jdbc, org, team, mission, task, agent)
+        : null;
+  }
+
   private List<ModelMessage> messages(
       String responsibilities,
       String format,
       String title,
       String description,
       String criteria,
-      ExecutionDependencyContextStore.Captured context) {
+      ExecutionDependencyContextStore.Captured context,
+      String memory) {
     var messages = new java.util.ArrayList<ModelMessage>();
     String system = responsibilities + "\nOutput format: " + format;
+    if (memory != null) system += "\n" + ExecutionMemoryContext.INSTRUCTION;
     if (context != null && context.count() > 0)
       system += "\n" + ExecutionDependencyContextStore.INSTRUCTION;
     messages.add(new ModelMessage("system", system));
     if (context != null && context.count() > 0)
       messages.add(new ModelMessage("user", context.json()));
+    if (memory != null) messages.add(new ModelMessage("user", memory));
     messages.add(
         new ModelMessage(
             "user",
