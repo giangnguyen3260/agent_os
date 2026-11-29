@@ -1,0 +1,127 @@
+package com.agentos.memory.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.agentos.auth.HumanIdentity;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+
+@SpringBootTest(
+    properties = {
+      "agentos.memory.enabled=true",
+      "spring.datasource.url=jdbc:h2:mem:memory_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1;INIT=CREATE"
+          + " DOMAIN IF NOT EXISTS TIMESTAMPTZ AS TIMESTAMP WITH TIME ZONE"
+    })
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class MemoryIntegrationTest {
+  @Autowired JdbcTemplate jdbc;
+  @Autowired MemoryService memory;
+  @Autowired MockMvc mvc;
+
+  record Fixture(UUID org, UUID team, HumanIdentity actor) {}
+
+  Fixture fixture() {
+    UUID org = UUID.randomUUID(), team = UUID.randomUUID(), id = UUID.randomUUID();
+    String email = id + "@example.test";
+    jdbc.update(
+        "insert into organizations(id,name,slug,status,created_at,updated_at)"
+            + " values(?,'Org',?,'ACTIVE',current_timestamp,current_timestamp)",
+        org,
+        org.toString());
+    jdbc.update(
+        "insert into teams(id,organization_id,name,status,created_at,updated_at)"
+            + " values(?,?,'Team','ACTIVE',current_timestamp,current_timestamp)",
+        team,
+        org);
+    jdbc.update(
+        "insert into human_accounts(id,email,display_name,password_hash)"
+            + " values(?,?,'Admin','unused')",
+        id,
+        email);
+    jdbc.update(
+        "insert into organization_memberships(account_id,organization_id,role) values(?,?,'ADMIN')",
+        id,
+        org);
+    return new Fixture(org, team, new HumanIdentity(id, email, "Admin"));
+  }
+
+  @Test
+  void revisionsAndArchivePreserveHistory() {
+    var f = fixture();
+    var entry =
+        memory.create(
+            f.org(),
+            f.actor(),
+            new MemoryService.Create(
+                MemoryService.Scope.TEAM, f.team(), null, null, null, "original"));
+    assertThat(memory.revise(f.org(), f.actor(), entry.id(), 1, "updated").revision()).isEqualTo(2);
+    assertThatThrownBy(() -> memory.revise(f.org(), f.actor(), entry.id(), 1, "stale"))
+        .isInstanceOf(MemoryService.Conflict.class);
+    assertThat(memory.archive(f.org(), f.actor(), entry.id(), 2).archived()).isTrue();
+    assertThat(memory.list(f.org(), f.actor(), null, null)).isEmpty();
+    assertThat(memory.history(f.org(), f.actor(), entry.id(), Long.MAX_VALUE))
+        .extracting(MemoryService.Version::content)
+        .containsExactly("updated", "updated", "original");
+  }
+
+  @Test
+  void scopeConstraintsAndFreshMembershipPreventCrossTenantAccess() {
+    var one = fixture();
+    var two = fixture();
+    assertThatThrownBy(
+            () ->
+                memory.create(
+                    one.org(),
+                    one.actor(),
+                    new MemoryService.Create(
+                        MemoryService.Scope.TEAM, two.team(), null, null, null, "foreign")))
+        .isInstanceOf(IllegalArgumentException.class);
+    var entry =
+        memory.create(
+            two.org(),
+            two.actor(),
+            new MemoryService.Create(
+                MemoryService.Scope.TEAM, two.team(), null, null, null, "private"));
+    assertThatThrownBy(() -> memory.get(one.org(), one.actor(), entry.id()))
+        .isInstanceOf(MemoryService.Missing.class);
+    assertThatThrownBy(() -> memory.get(two.org(), one.actor(), entry.id()))
+        .isInstanceOf(AccessDeniedException.class);
+    jdbc.update(
+        "update organization_memberships set role='MEMBER' where organization_id=?", two.org());
+    assertThatThrownBy(() -> memory.get(two.org(), two.actor(), entry.id()))
+        .isInstanceOf(AccessDeniedException.class);
+  }
+
+  @Test
+  void httpWriteRequiresCsrfAndResponseIsNotCacheable() throws Exception {
+    var f = fixture();
+    String path = "/api/v1/organizations/" + f.org() + "/memory";
+    var auth = authentication(new UsernamePasswordAuthenticationToken(f.actor(), null, List.of()));
+    String body = "{\"scope\":\"ORGANIZATION\",\"content\":\"example\"}";
+    mvc.perform(post(path).with(auth).contentType("application/json").content(body))
+        .andExpect(status().isForbidden());
+    mvc.perform(post(path).with(auth).with(csrf()).contentType("application/json").content(body))
+        .andExpect(status().isCreated())
+        .andExpect(header().string("Cache-Control", "no-store"));
+    mvc.perform(get(path).with(auth))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Cache-Control", "no-store"));
+  }
+}
