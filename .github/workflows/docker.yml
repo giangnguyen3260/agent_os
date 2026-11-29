@@ -583,6 +583,11 @@ jobs:
           docker compose restart backend
           docker compose up --detach --wait --wait-timeout 180
           python3 scripts/auth-session-probe.py resume
+      - name: Verify PostgreSQL backup and restore
+        timeout-minutes: 5
+        run: |
+          docker compose stop backend
+          bash scripts/check-postgres-restore.sh
       - name: Container status
         if: always()
         run: docker compose ps --all
