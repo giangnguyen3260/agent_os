@@ -3,6 +3,7 @@ package com.agentos.knowledge.api;
 import com.agentos.auth.HumanIdentity;
 import com.agentos.common.api.ApiResponse;
 import com.agentos.knowledge.application.KnowledgeDocuments;
+import com.agentos.knowledge.application.KnowledgeMissionAssignments;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -28,9 +30,42 @@ public class KnowledgeController {
       int expectedRevision, String title, KnowledgeDocuments.Format format, String content) {}
 
   private final KnowledgeDocuments documents;
+  private final KnowledgeMissionAssignments assignments;
 
-  public KnowledgeController(KnowledgeDocuments documents) {
+  public KnowledgeController(
+      KnowledgeDocuments documents, KnowledgeMissionAssignments assignments) {
     this.documents = documents;
+    this.assignments = assignments;
+  }
+
+  @GetMapping("/{id}/missions")
+  public ResponseEntity<ApiResponse<List<KnowledgeMissionAssignments.Assignment>>> missions(
+      @PathVariable UUID org, @PathVariable UUID id, @AuthenticationPrincipal HumanIdentity actor) {
+    return view(assignments.list(org, actor, id));
+  }
+
+  @PutMapping("/{id}/missions/{mission}")
+  public ResponseEntity<ApiResponse<List<KnowledgeMissionAssignments.Assignment>>> attach(
+      @PathVariable UUID org,
+      @PathVariable UUID id,
+      @PathVariable UUID mission,
+      @AuthenticationPrincipal HumanIdentity actor,
+      @RequestParam UUID teamId) {
+    return view(
+        assignments.attach(
+            org, actor, id, new KnowledgeMissionAssignments.Target(teamId, mission)));
+  }
+
+  @DeleteMapping("/{id}/missions/{mission}")
+  public ResponseEntity<ApiResponse<List<KnowledgeMissionAssignments.Assignment>>> detach(
+      @PathVariable UUID org,
+      @PathVariable UUID id,
+      @PathVariable UUID mission,
+      @AuthenticationPrincipal HumanIdentity actor,
+      @RequestParam UUID teamId) {
+    return view(
+        assignments.detach(
+            org, actor, id, new KnowledgeMissionAssignments.Target(teamId, mission)));
   }
 
   @GetMapping

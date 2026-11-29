@@ -98,6 +98,10 @@ public final class OpenAiExecutionFlow {
   private boolean memoryContextEnabled;
 
   @org.springframework.beans.factory.annotation.Value(
+      "${agentos.execution.knowledge-context.enabled:false}")
+  private boolean knowledgeContextEnabled;
+
+  @org.springframework.beans.factory.annotation.Value(
       "${agentos.execution.unsent-recovery.enabled:false}")
   private boolean unsentRecoveryEnabled;
 
@@ -396,7 +400,8 @@ where d.organization_id=? and d.actor_id=? and d.idempotency_key=?
           // Reuse the standard Run admission and body storage; persist the exact task preflight for
           // replay.
           var prepared = prepare(org, run);
-          if (memoryContextEnabled && !prepared.sha().equals(p.model().sha())) throw unavailable();
+          if ((memoryContextEnabled || knowledgeContextEnabled)
+              && !prepared.sha().equals(p.model().sha())) throw unavailable();
           var started = start(org, run, 0, key, fingerprint(0, prepared), actor);
           jdbc.update(
               "update execution_openai_requests set preflight_sha256=? where dispatch_id=?",
@@ -450,7 +455,8 @@ where exists(select 1 from organizations o where o.id=t.organization_id and o.st
                               rs.getString(9),
                               rs.getString(10),
                               null,
-                              memory(org, team, mission, task, owner)),
+                              memory(org, team, mission, task, owner),
+                              knowledge(org, team, mission)),
                           settings.outputTokens()));
               var p = new Prepared(owner, connection, rs.getLong(6), model, body, sha(body), null);
               String hash =
@@ -522,7 +528,8 @@ where r.organization_id=? and r.id=?
                               team,
                               rs.getObject(5, UUID.class),
                               rs.getObject(6, UUID.class),
-                              rs.getObject(4, UUID.class))),
+                              rs.getObject(4, UUID.class)),
+                          knowledge(org, team, rs.getObject(5, UUID.class))),
                       settings.outputTokens());
               if (!settings.model().equals(request.model())) throw unavailable();
               if (!models.configurationGranted(
@@ -551,6 +558,12 @@ where r.organization_id=? and r.id=?
         : null;
   }
 
+  private String knowledge(UUID org, UUID team, UUID mission) {
+    return knowledgeContextEnabled
+        ? ExecutionKnowledgeContext.capture(jdbc, org, team, mission)
+        : null;
+  }
+
   private List<ModelMessage> messages(
       String responsibilities,
       String format,
@@ -558,16 +571,19 @@ where r.organization_id=? and r.id=?
       String description,
       String criteria,
       ExecutionDependencyContextStore.Captured context,
-      String memory) {
+      String memory,
+      String knowledge) {
     var messages = new java.util.ArrayList<ModelMessage>();
     String system = responsibilities + "\nOutput format: " + format;
     if (memory != null) system += "\n" + ExecutionMemoryContext.INSTRUCTION;
+    if (knowledge != null) system += "\n" + ExecutionKnowledgeContext.INSTRUCTION;
     if (context != null && context.count() > 0)
       system += "\n" + ExecutionDependencyContextStore.INSTRUCTION;
     messages.add(new ModelMessage("system", system));
     if (context != null && context.count() > 0)
       messages.add(new ModelMessage("user", context.json()));
     if (memory != null) messages.add(new ModelMessage("user", memory));
+    if (knowledge != null) messages.add(new ModelMessage("user", knowledge));
     messages.add(
         new ModelMessage(
             "user",

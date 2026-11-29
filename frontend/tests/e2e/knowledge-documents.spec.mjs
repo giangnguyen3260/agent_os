@@ -2,6 +2,8 @@ import {expect, test} from '@playwright/test';
 
 const org = '77777777-7777-4777-8777-777777777777';
 const id = '75000000-0000-4000-8000-000000000003';
+const team = '75000000-0000-4000-8000-000000000004';
+const mission = '75000000-0000-4000-8000-000000000005';
 const path = `/workspace/${org}/knowledge`;
 const base = `/api/v1/organizations/${org}/knowledge/documents`;
 
@@ -12,6 +14,8 @@ async function mock(page) {
     writes: [],
     denied: false,
     stale: false,
+    links: [],
+    assignmentWrites: [],
   };
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
@@ -30,6 +34,24 @@ async function mock(page) {
     }
     if (!url.pathname.startsWith(base)) return route.fulfill({status: 404});
     if (state.denied) return route.fulfill({status: 403});
+    if (url.pathname.startsWith(`${base}/${id}/missions`)) {
+      if (method === 'GET') return reply(state.links);
+      expect(request.headers()['x-csrf-token']).toBe('fixture');
+      expect(url.searchParams.get('teamId')).toBe(team);
+      expect(url.pathname).toBe(`${base}/${id}/missions/${mission}`);
+      state.assignmentWrites.push(method);
+      state.links =
+        method === 'PUT'
+          ? [
+              {
+                teamId: team,
+                missionId: mission,
+                missionTitle: 'Quy trình bàn giao',
+              },
+            ]
+          : [];
+      return reply(state.links);
+    }
     const current = state.current;
     if (method === 'GET' && url.pathname === base) {
       if (
@@ -159,4 +181,32 @@ test('knowledge stale edits require a fresh revision and lost access clears edit
   await expect(page.getByRole('button', {name: /Tài liệu riêng/})).toHaveCount(
     0,
   );
+});
+
+test('knowledge documents can be attached and detached in the Mission section', async ({
+  page,
+}) => {
+  const state = await mock(page);
+  state.current = {
+    id,
+    archived: false,
+    version: {
+      title: 'Tài liệu bàn giao',
+      content: 'Tài liệu tham khảo',
+      format: 'TEXT',
+      revision: 1,
+    },
+  };
+  await page.goto(path);
+  await page.getByRole('button', {name: /Tài liệu bàn giao/}).click();
+  await page.getByRole('button', {name: 'Xem Mission đã gắn'}).click();
+  const attach = page.getByRole('button', {name: 'Gắn vào Mission'});
+  await expect(attach).toBeDisabled();
+  await page.getByLabel('ID Team', {exact: true}).fill(team);
+  await page.getByLabel('ID Mission', {exact: true}).fill(mission);
+  await attach.click();
+  await expect(page.getByText('Đã gắn tài liệu vào Mission.')).toBeVisible();
+  await page.getByRole('button', {name: 'Gỡ khỏi Quy trình bàn giao'}).click();
+  await expect(page.getByText('Chưa gắn Mission.')).toBeVisible();
+  expect(state.assignmentWrites).toEqual(['PUT', 'DELETE']);
 });

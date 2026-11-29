@@ -7,6 +7,8 @@ import static org.mockito.Mockito.when;
 
 import com.agentos.agent.application.AgentModelGrantService;
 import com.agentos.auth.HumanIdentity;
+import com.agentos.knowledge.application.KnowledgeDocuments;
+import com.agentos.knowledge.application.KnowledgeMissionAssignments;
 import com.agentos.memory.application.MemoryService;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
@@ -812,9 +814,48 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
                       staleMemoryPreview.fingerprint(),
                       actor))
           .isInstanceOf(IllegalStateException.class);
+      var knowledge = new KnowledgeDocuments(jdbc);
+      var assignments = new KnowledgeMissionAssignments(jdbc);
+      var target = new KnowledgeMissionAssignments.Target(team, mission);
+      var initialGuide =
+          new KnowledgeDocuments.Input(
+              "Guide", KnowledgeDocuments.Format.TEXT, "Old guide content");
+      var guide = knowledge.create(org, actor, initialGuide);
+      assignments.attach(org, actor, guide.id(), target);
+      knowledge.create(
+          org,
+          actor,
+          new KnowledgeDocuments.Input(
+              "Private", KnowledgeDocuments.Format.TEXT, "Unassigned guide"));
+      assertThat(flow.taskPreflight(org, team, mission, firstTask, actor).requestPreview())
+          .doesNotContain("Old guide content");
+      ReflectionTestUtils.setField(flow, "knowledgeContextEnabled", true);
+      var staleGuide = flow.taskPreflight(org, team, mission, firstTask, actor);
+      assertThat(staleGuide.requestPreview())
+          .contains("Old guide content")
+          .doesNotContain("Unassigned guide");
+      knowledge.edit(
+          org,
+          actor,
+          guide.id(),
+          1,
+          new KnowledgeDocuments.Input(
+              "Guide", KnowledgeDocuments.Format.TEXT, "Updated guide content"));
+      assertThatThrownBy(
+              () ->
+                  flow.startTask(
+                      org,
+                      team,
+                      mission,
+                      firstTask,
+                      UUID.randomUUID(),
+                      staleGuide.fingerprint(),
+                      actor))
+          .isInstanceOf(IllegalStateException.class);
       var firstPreflight = flow.taskPreflight(org, team, mission, firstTask, actor);
       assertThat(firstPreflight.requestPreview())
-          .contains("Memory reference version two", "untrusted reference text")
+          .contains(
+              "Memory reference version two", "untrusted reference text", "Updated guide content")
           .doesNotContain(reference.content());
       assertThat(firstPreflight.ownerAgentId()).isEqualTo(agent);
       assertThat(firstPreflight.requestPreview())
@@ -871,6 +912,7 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
                 org, team, mission, firstTask, firstKey, firstPreflight.fingerprint(), actor);
       }
       memory.archive(org, actor, reference.id(), 2);
+      assignments.detach(org, actor, guide.id(), target);
       assertThat(
               jdbc.queryForObject(
                   "select request_body from execution_openai_requests where dispatch_id=?",

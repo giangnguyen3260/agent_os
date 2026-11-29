@@ -316,12 +316,17 @@ final class ExecutionDependencyContextStore {
             || !sha(input.content()).equals(input.outputSha256())) throw denied();
       var messages = json.readTree(body).path("messages");
       int baseMessageCount = e.inputs().isEmpty() ? 2 : 3;
-      var memory = messages.path(baseMessageCount - 1);
-      boolean hasMemory =
-          messages.size() == baseMessageCount + 1
-              && "user".equals(memory.path("role").asText())
-              && ExecutionMemoryContext.isReferenceMessage(memory.path("content").asText());
-      if (messages.size() != baseMessageCount && !hasMemory
+      int reference = baseMessageCount - 1;
+      int task = messages.size() - 1;
+      if (reference < task
+          && "user".equals(messages.path(reference).path("role").asText())
+          && ExecutionMemoryContext.isReferenceMessage(
+              messages.path(reference).path("content").asText())) reference++;
+      if (reference < task
+          && "user".equals(messages.path(reference).path("role").asText())
+          && ExecutionKnowledgeContext.isReferenceMessage(
+              messages.path(reference).path("content").asText())) reference++;
+      if (reference != task
           || !e.inputs().isEmpty()
               && (!"user".equals(messages.get(1).path("role").asText())
                   || !raw.equals(messages.get(1).path("content").asText())

@@ -166,6 +166,73 @@
             </div>
           }
         }
+        @if (selected(); as document) {
+          <h3>Mission dùng tài liệu</h3>
+          <button type="button" (click)="loadAssignments()" [disabled]="busy()">
+            {{
+              assignments() === null
+                ? 'Xem Mission đã gắn'
+                : 'Tải lại danh sách Mission'
+            }}
+          </button>
+          @if (assignments(); as targets) {
+            <ul>
+              @for (target of targets; track target.missionId) {
+                <li class="actions">
+                  <span>{{ target.missionTitle }}</span>
+                  <button
+                    type="button"
+                    (click)="detach(target)"
+                    [disabled]="busy()"
+                    [attr.aria-label]="'Gỡ khỏi ' + target.missionTitle"
+                  >
+                    Gỡ
+                  </button>
+                </li>
+              } @empty {
+                <li>Chưa gắn Mission.</li>
+              }
+            </ul>
+            @if (!document.archived) {
+              <form (ngSubmit)="assign()">
+                <p>
+                  Bản xem trước khi chạy Agent có thể đưa trích đoạn từ phiên
+                  bản đã lưu vào yêu cầu gửi OpenAI.
+                </p>
+                <label
+                  >ID Team
+                  <input
+                    name="assignmentTeam"
+                    [ngModel]="assignmentTeam()"
+                    maxlength="36"
+                    (ngModelChange)="assignmentTeam.set($event)"
+                    [disabled]="busy()"
+                  />
+                </label>
+                <label
+                  >ID Mission
+                  <input
+                    name="assignmentMission"
+                    [ngModel]="assignmentMission()"
+                    maxlength="36"
+                    (ngModelChange)="assignmentMission.set($event)"
+                    [disabled]="busy()"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  [disabled]="
+                    busy() ||
+                    !validId(assignmentTeam().trim()) ||
+                    !validId(assignmentMission().trim())
+                  "
+                >
+                  Gắn vào Mission
+                </button>
+              </form>
+            }
+          }
+        }
         @if (versions().length) {
           <h3>Lịch sử phiên bản</h3>
           @for (version of versions(); track version.revision) {
