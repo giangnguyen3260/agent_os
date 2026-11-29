@@ -1,0 +1,366 @@
+import {HttpClient, HttpErrorResponse} from '@angular/common/http';
+import {
+  Component,
+  DestroyRef,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
+import {takeUntilDestroyed, toSignal} from '@angular/core/rxjs-interop';
+import {FormsModule} from '@angular/forms';
+import {ActivatedRoute, RouterLink} from '@angular/router';
+import {firstValueFrom, timeout} from 'rxjs';
+import {AuthService} from '../../core/auth/auth.service';
+import {uuid} from '../teams/team.service';
+
+type Format = 'TEXT' | 'MARKDOWN';
+interface Draft {
+  title: string;
+  format: Format;
+  content: string;
+}
+interface Version extends Draft {
+  revision: number;
+  actorId: string;
+  createdAt: string;
+}
+interface Document {
+  id: string;
+  archived: boolean;
+  version: Version;
+}
+interface Summary {
+  id: string;
+  title: string;
+  revision: number;
+  format: Format;
+}
+const emptyDraft = (): Draft => ({title: '', format: 'TEXT', content: ''});
+
+@Component({
+  selector: 'app-knowledge-page',
+  imports: [FormsModule, RouterLink],
+  templateUrl: './knowledge-page.component.html',
+  styleUrl: '../memory/memory-page.component.css',
+})
+export class KnowledgePageComponent {
+  private readonly http = inject(HttpClient);
+  private readonly destroy = inject(DestroyRef);
+  private readonly auth = inject(AuthService);
+  private readonly params = toSignal(inject(ActivatedRoute).paramMap);
+  readonly org = () => this.params()?.get('id') ?? '';
+  readonly available = signal(false);
+  readonly busy = signal(false);
+  readonly error = signal('');
+  readonly notice = signal('');
+  readonly search = signal('');
+  readonly archived = signal(false);
+  readonly documents = signal<Summary[]>([]);
+  readonly cursor = signal<string | null>(null);
+  readonly selected = signal<Document | null>(null);
+  readonly editor = signal(false);
+  readonly draft = signal<Draft>(emptyDraft());
+  readonly confirmed = signal(false);
+  readonly uncertain = signal(false);
+  readonly versions = signal<Version[]>([]);
+  readonly historyCursor = signal<number | null>(null);
+  private searchApplied = '';
+  private generation = 0;
+
+  constructor() {
+    effect(() => {
+      const org = this.org();
+      const account = this.auth.user()?.id;
+      untracked(() => {
+        this.generation++;
+        this.clear();
+        if (account && uuid(org)) void this.load();
+      });
+    });
+  }
+
+  private clear() {
+    this.available.set(false);
+    this.busy.set(false);
+    this.error.set('');
+    this.notice.set('');
+    this.search.set('');
+    this.searchApplied = '';
+    this.archived.set(false);
+    this.documents.set([]);
+    this.cursor.set(null);
+    this.select(null);
+    this.editor.set(false);
+  }
+
+  private select(document: Document | null) {
+    this.selected.set(document);
+    this.editor.set(true);
+    const version = document?.version;
+    this.draft.set(
+      version
+        ? {
+            title: version.title,
+            format: version.format,
+            content: version.content,
+          }
+        : emptyDraft(),
+    );
+    this.versions.set([]);
+    this.historyCursor.set(null);
+    this.uncertain.set(false);
+    this.confirmed.set(false);
+  }
+
+  createDraft() {
+    this.select(null);
+  }
+
+  setField<K extends keyof Draft>(key: K, value: Draft[K]) {
+    this.draft.update(draft => ({...draft, [key]: value}));
+  }
+
+  private request<T>(
+    method: string,
+    path: string,
+    options: {
+      params?: Record<string, string | number | boolean>;
+      headers?: Record<string, string>;
+      body?: unknown;
+    } = {},
+  ) {
+    return firstValueFrom(
+      this.http
+        .request<{data: T}>(method, path, options)
+        .pipe(timeout(15000), takeUntilDestroyed(this.destroy)),
+    );
+  }
+
+  private async run(
+    action: (base: string, active: () => boolean) => Promise<void>,
+    listing = false,
+  ) {
+    const org = this.org(),
+      account = this.auth.user()?.id,
+      generation = this.generation;
+    if (this.busy() || !account || !uuid(org)) return;
+    const active = () =>
+      !this.destroy.destroyed &&
+      this.generation === generation &&
+      this.org() === org &&
+      this.auth.user()?.id === account;
+    this.busy.set(true);
+    this.error.set('');
+    this.notice.set('');
+    try {
+      await action(`/api/v1/organizations/${org}/knowledge/documents`, active);
+    } catch (error) {
+      if (!active()) return;
+      const status = error instanceof HttpErrorResponse ? error.status : 0;
+      if (status === 401 || status === 403 || (listing && status === 404)) {
+        this.clear();
+        this.error.set(
+          status === 404
+            ? 'Kho tài liệu chưa được bật hoặc không khả dụng.'
+            : 'Bạn cần quyền quản trị viên để mở kho tài liệu.',
+        );
+      } else {
+        this.error.set(
+          status === 404
+            ? 'Không tìm thấy tài liệu.'
+            : status === 400
+              ? 'Thông tin tài liệu chưa hợp lệ.'
+              : 'Không thể hoàn tất yêu cầu. Vui lòng thử lại.',
+        );
+      }
+    } finally {
+      if (active()) this.busy.set(false);
+    }
+  }
+
+  load(more = false, archived = this.archived()) {
+    return this.run(async (base, active) => {
+      const query = more ? this.searchApplied : this.search().trim();
+      const after = more ? this.cursor() : null;
+      const {data} = await this.request<Summary[]>('GET', base, {
+        params: {archived, query, ...(after ? {after} : {})},
+      });
+      if (!active()) return;
+      this.archived.set(archived);
+      this.searchApplied = query;
+      this.documents.set(more ? [...this.documents(), ...data] : data);
+      this.cursor.set(data.length === 50 ? data.at(-1)!.id : null);
+      this.available.set(true);
+      if (!more && this.uncertain() && !this.selected()) {
+        this.select(null);
+        this.editor.set(false);
+      }
+    }, true);
+  }
+
+  open(id: string) {
+    if (!uuid(id)) return;
+    return this.run(async (base, active) => {
+      const {data} = await this.request<Document>('GET', `${base}/${id}`);
+      if (active()) this.select(data);
+    });
+  }
+
+  history(more = false) {
+    const document = this.selected();
+    if (!document) return;
+    return this.run(async (base, active) => {
+      const before = more ? this.historyCursor() : null;
+      const {data} = await this.request<Version[]>(
+        'GET',
+        `${base}/${document.id}/versions`,
+        {
+          params: before ? {before} : {},
+        },
+      );
+      if (!active()) return;
+      this.versions.set(more ? [...this.versions(), ...data] : data);
+      this.historyCursor.set(data.length === 10 ? data.at(-1)!.revision : null);
+    });
+  }
+
+  importFile(file: File) {
+    return this.run(async (_base, active) => {
+      const format = /\.(?:md|markdown)$/i.test(file.name)
+        ? 'MARKDOWN'
+        : 'TEXT';
+      if (!/\.(?:txt|md|markdown)$/i.test(file.name) || file.size > 96003) {
+        this.error.set(
+          'Chọn tệp .txt, .md hoặc .markdown dung lượng tối đa 96 KB.',
+        );
+        return;
+      }
+      try {
+        const content = new TextDecoder('utf-8', {fatal: true}).decode(
+          await file.arrayBuffer(),
+        );
+        if (!active()) return;
+        if (
+          !content.trim() ||
+          content.includes('\0') ||
+          content.length > 32000
+        ) {
+          this.error.set('Tệp cần có nội dung văn bản từ 1 đến 32.000 ký tự.');
+          return;
+        }
+        this.draft.update(draft => ({
+          title: draft.title || file.name.replace(/\.[^.]+$/, '').slice(0, 200),
+          format,
+          content,
+        }));
+      } catch {
+        if (active()) this.error.set('Không đọc được tệp dưới dạng UTF-8.');
+      }
+    });
+  }
+
+  canSave() {
+    const draft = this.draft(),
+      current = this.selected();
+    return (
+      !current?.archived &&
+      !this.uncertain() &&
+      !!draft.title.trim() &&
+      draft.title.trim().length <= 200 &&
+      !!draft.content.trim() &&
+      draft.content.length <= 32000 &&
+      !draft.content.includes('\0') &&
+      (!current ||
+        draft.title !== current.version.title ||
+        draft.format !== current.version.format ||
+        draft.content !== current.version.content)
+    );
+  }
+
+  save() {
+    if (!this.canSave()) return;
+    return this.mutate(this.selected() ? 'PATCH' : 'POST');
+  }
+
+  archive() {
+    const current = this.selected();
+    if (current && !current.archived && this.confirmed() && !this.uncertain())
+      void this.mutate('DELETE');
+  }
+
+  private mutate(method: 'POST' | 'PATCH' | 'DELETE') {
+    const document = this.selected();
+    const draft = this.draft();
+    return this.run(async (base, active) => {
+      const {data: csrf} = await this.request<{
+        headerName: string;
+        token: string;
+      }>('GET', '/api/v1/auth/csrf');
+      if (!active()) return;
+      if (
+        csrf.headerName !== 'X-CSRF-TOKEN' ||
+        !csrf.token ||
+        csrf.token.length > 4096 ||
+        /[\r\n]/.test(csrf.token)
+      )
+        throw new Error('Invalid CSRF token');
+      const expectedRevision = document?.version.revision ?? 0;
+      try {
+        const {data} = await this.request<Document>(
+          method,
+          document ? `${base}/${document.id}` : base,
+          {
+            headers: {[csrf.headerName]: csrf.token},
+            body:
+              method === 'PATCH'
+                ? {...draft, expectedRevision}
+                : method === 'POST'
+                  ? draft
+                  : undefined,
+            params: method === 'DELETE' ? {expectedRevision} : undefined,
+          },
+        );
+        if (!active()) return;
+        this.select(data);
+        this.documents.update(items =>
+          items.flatMap(item =>
+            item.id !== data.id
+              ? [item]
+              : data.archived ||
+                  !data.version.title
+                    .toLowerCase()
+                    .includes(this.searchApplied.toLowerCase())
+                ? []
+                : [
+                    {
+                      id: data.id,
+                      title: data.version.title,
+                      revision: data.version.revision,
+                      format: data.version.format,
+                    },
+                  ],
+          ),
+        );
+        this.notice.set(
+          method === 'DELETE'
+            ? 'Đã lưu trữ tài liệu.'
+            : 'Đã lưu tài liệu. Tải lại danh sách để cập nhật kết quả tìm kiếm.',
+        );
+      } catch (error) {
+        if (!active()) return;
+        const status = error instanceof HttpErrorResponse ? error.status : 0;
+        if ([400, 401, 403, 404].includes(status)) throw error;
+        this.confirmed.set(false);
+        this.uncertain.set(true);
+        this.error.set(
+          status === 409
+            ? 'Tài liệu đã thay đổi. Hãy tải lại tài liệu.'
+            : document
+              ? 'Chưa xác định kết quả. Hãy tải lại tài liệu.'
+              : 'Chưa xác định tài liệu đã được tạo. Hãy tải lại danh sách và kiểm tra trước khi tạo lại.',
+        );
+      }
+    });
+  }
+}

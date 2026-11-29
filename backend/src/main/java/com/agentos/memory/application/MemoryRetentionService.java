@@ -1,6 +1,7 @@
 package com.agentos.memory.application;
 
 import com.agentos.auth.HumanIdentity;
+import com.agentos.auth.OrganizationAdminAccess;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -24,28 +25,25 @@ public class MemoryRetentionService {
   private static final int ENTRY_BATCH = 100;
   private final JdbcTemplate jdbc;
   private final NamedParameterJdbcTemplate named;
-  private final MemoryService memory;
   private final boolean cleanupEnabled;
 
   public MemoryRetentionService(
       JdbcTemplate jdbc,
-      MemoryService memory,
       @Value("${agentos.memory.retention.cleanup-enabled:false}") boolean cleanupEnabled) {
     this.jdbc = jdbc;
     this.named = new NamedParameterJdbcTemplate(jdbc);
-    this.memory = memory;
     this.cleanupEnabled = cleanupEnabled;
   }
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public Policy get(UUID org, HumanIdentity actor) {
-    memory.admin(org, actor, false);
+    OrganizationAdminAccess.require(jdbc, org, actor, false);
     return current(org);
   }
 
   @Transactional
   public Policy update(UUID org, HumanIdentity actor, Update command) {
-    memory.admin(org, actor, true);
+    OrganizationAdminAccess.require(jdbc, org, actor, true);
     Integer days = command.archivedDays();
     if (days != null && (days < 1 || days > MAX_DAYS))
       throw new IllegalArgumentException("Archived retention must be between 1 and 3650 days");

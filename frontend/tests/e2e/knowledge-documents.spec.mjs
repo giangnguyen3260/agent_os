@@ -1,0 +1,162 @@
+import {expect, test} from '@playwright/test';
+
+const org = '77777777-7777-4777-8777-777777777777';
+const id = '75000000-0000-4000-8000-000000000003';
+const path = `/workspace/${org}/knowledge`;
+const base = `/api/v1/organizations/${org}/knowledge/documents`;
+
+async function mock(page) {
+  const state = {
+    current: null,
+    versions: [],
+    writes: [],
+    denied: false,
+    stale: false,
+  };
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const method = request.method();
+    const reply = data => route.fulfill({json: {data}});
+    if (url.pathname.endsWith('/session')) {
+      return reply({
+        id: org,
+        email: 'admin@example.test',
+        displayName: 'Admin',
+      });
+    }
+    if (url.pathname.endsWith('/csrf')) {
+      return reply({headerName: 'X-CSRF-TOKEN', token: 'fixture'});
+    }
+    if (!url.pathname.startsWith(base)) return route.fulfill({status: 404});
+    if (state.denied) return route.fulfill({status: 403});
+    const current = state.current;
+    if (method === 'GET' && url.pathname === base) {
+      if (
+        !current ||
+        current.archived !== (url.searchParams.get('archived') === 'true') ||
+        !current.version.title.includes(url.searchParams.get('query') ?? '')
+      )
+        return reply([]);
+      const {title, format, revision} = current.version;
+      return reply([{id, title, format, revision}]);
+    }
+    if (method === 'GET')
+      return reply(
+        url.pathname.endsWith('/versions') ? state.versions : current,
+      );
+    expect(request.headers()['x-csrf-token']).toBe('fixture');
+    const body = method === 'DELETE' ? null : request.postDataJSON();
+    state.writes.push({
+      method,
+      body,
+      revision: url.searchParams.get('expectedRevision'),
+    });
+    if (state.stale) return route.fulfill({status: 409});
+    const {title, format, content} = body ?? current.version;
+    const version = {
+      title,
+      format,
+      content,
+      revision: (current?.version.revision ?? 0) + 1,
+      actorId: org,
+      createdAt: '2026-11-29T00:00:00Z',
+    };
+    state.current = {id, archived: method === 'DELETE', version};
+    state.versions.unshift(version);
+    return reply(state.current);
+  });
+  return state;
+}
+
+test('knowledge documents can import, revise, search and archive literal Markdown', async ({
+  page,
+}) => {
+  const state = await mock(page);
+  await page.goto(path);
+  await page.getByRole('button', {name: 'Tạo tài liệu', exact: true}).click();
+  const loader = page.getByLabel('Nhập nội dung từ tệp UTF-8');
+  await loader.setInputFiles({
+    name: 'Cẩm nang.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from([0xff]),
+  });
+  await expect(page.getByRole('alert')).toContainText('UTF-8');
+  await loader.setInputFiles({
+    name: 'Cẩm nang.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('# Ghi chú\n<b>Nội dung gốc</b>'),
+  });
+  await expect(page.getByLabel('Tiêu đề', {exact: true})).toHaveValue(
+    'Cẩm nang',
+  );
+  await expect(page.getByLabel('Định dạng')).toHaveValue('MARKDOWN');
+  await page.getByRole('button', {name: 'Lưu tài liệu', exact: true}).click();
+  await expect(
+    page.getByRole('heading', {name: 'Chi tiết tài liệu'}),
+  ).toBeVisible();
+
+  await page.getByLabel('Nội dung', {exact: true}).fill('# Bản sửa');
+  await page.getByRole('button', {name: 'Lưu phiên bản mới'}).click();
+  await expect(page.getByText('Phiên bản 2', {exact: true})).toBeVisible();
+  expect(state.writes[1].body.expectedRevision).toBe(1);
+  await page.getByRole('button', {name: 'Xem lịch sử phiên bản'}).click();
+  await page.getByText('Phiên bản 1 · Cẩm nang', {exact: true}).click();
+  await expect(
+    page.getByText('<b>Nội dung gốc</b>', {exact: false}),
+  ).toBeVisible();
+
+  await page.getByLabel('Tìm theo tiêu đề').fill('Cẩm nang');
+  await page.getByRole('button', {name: 'Tìm / tải lại'}).click();
+  await expect(
+    page.getByRole('button', {name: /Cẩm nang.*MARKDOWN/}),
+  ).toBeVisible();
+  const archive = page.getByRole('button', {name: 'Lưu trữ', exact: true});
+  await expect(archive).toBeDisabled();
+  await page.getByLabel('Xác nhận lưu trữ tài liệu').check();
+  await archive.click();
+  await expect(
+    page.getByText('Đã lưu trữ tài liệu.', {exact: true}),
+  ).toBeVisible();
+  expect(state.writes[2].revision).toBe('2');
+  await page.getByRole('button', {name: 'Xem tài liệu đã lưu trữ'}).click();
+  await expect(
+    page.getByRole('button', {name: /Cẩm nang.*MARKDOWN/}),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});
+
+test('knowledge stale edits require a fresh revision and lost access clears editor', async ({
+  page,
+}) => {
+  const state = await mock(page);
+  state.current = {
+    id,
+    archived: false,
+    version: {
+      title: 'Tài liệu riêng',
+      content: 'Nội dung riêng',
+      format: 'TEXT',
+      revision: 1,
+    },
+  };
+  await page.goto(path);
+  await page.getByRole('button', {name: /Tài liệu riêng/}).click();
+  state.stale = true;
+  await page.getByLabel('Nội dung', {exact: true}).fill('Bản sửa cũ');
+  const save = page.getByRole('button', {name: 'Lưu phiên bản mới'});
+  await save.click();
+  await expect(page.getByRole('alert')).toContainText('Tài liệu đã thay đổi');
+  await expect(save).toBeDisabled();
+  state.denied = true;
+  await page.getByRole('button', {name: 'Tải lại tài liệu'}).click();
+  await expect(page.getByRole('alert')).toContainText('quyền quản trị viên');
+  await expect(page.getByLabel('Nội dung', {exact: true})).toHaveCount(0);
+  await expect(page.getByRole('button', {name: /Tài liệu riêng/})).toHaveCount(
+    0,
+  );
+});

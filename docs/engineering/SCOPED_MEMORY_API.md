@@ -16,7 +16,7 @@ GET on the collection lists active entries with optional `scope` and exclusive U
 
 Organization admins can manage records at `/workspace/{org}/memory`, linked from the workspace context page and dashboard. The screen supports scope filters, active records, direct lookup by record ID, revision history, creation, editing and archiving. For scoped records, admins supply the required IDs.
 
-Knowledge documents are a separate deliverable.
+The separately configured [knowledge library](KNOWLEDGE_DOCUMENTS.md) manages reference documents.
 
 ## Memory in OpenAI execution
 
