@@ -54,6 +54,17 @@ async function mock(page) {
           : [];
       return reply(state.links);
     }
+    if (url.pathname === `${base}/${id}/source-sync`) {
+      const settings = state.sync ?? {enabled: true, url: null, status: null};
+      if (method === 'GET') return reply(settings);
+      expect(request.headers()['x-csrf-token']).toBe('fixture');
+      expect(url.searchParams.get('expectedRevision')).toBe('1');
+      state.sync =
+        method === 'PUT'
+          ? {enabled: true, url: request.postDataJSON().url, status: 'ACTIVE'}
+          : {enabled: true, url: null, status: null};
+      return reply(state.sync);
+    }
     if (url.pathname === `${base}/repository-tree`) {
       expect(method).toBe('GET');
       expect(url.searchParams.get('repository')).toBe('example/manual');
@@ -305,4 +316,34 @@ test('repository catalog filters pinned files and imports the selected draft', a
     '# Reviewed snapshot',
   );
   expect(state.writes).toHaveLength(0);
+});
+
+test('saved knowledge can enable and disable source synchronization', async ({
+  page,
+}) => {
+  const state = await mock(page);
+  state.current = {
+    id,
+    archived: false,
+    version: {
+      title: 'Hướng dẫn đồng bộ',
+      content: 'Nội dung',
+      format: 'TEXT',
+      revision: 1,
+    },
+  };
+  await page.goto(path);
+  await page.getByRole('button', {name: /Hướng dẫn đồng bộ/}).click();
+  await page.getByRole('button', {name: 'Xem cấu hình đồng bộ'}).click();
+  await page
+    .getByLabel('URL đồng bộ')
+    .fill('https://docs.example.com/guide.md');
+  await page.getByRole('button', {name: 'Bật đồng bộ nguồn'}).click();
+  await expect(
+    page.getByText('Đang đồng bộ từ https://docs.example.com/guide.md'),
+  ).toBeVisible();
+  await page.getByRole('button', {name: 'Tắt đồng bộ nguồn'}).click();
+  await expect(
+    page.getByText('Tài liệu chưa liên kết nguồn đồng bộ.'),
+  ).toBeVisible();
 });
