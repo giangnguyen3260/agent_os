@@ -72,8 +72,10 @@ where d.organization_id=?
     if (!search.isEmpty()) {
       condition =
           includeContent
-              ? " and (position(lower(?) in lower(v.title)) > 0 or position(lower(?) in"
-                    + " lower(v.content)) > 0)"
+              ? """
+                 and (position(lower(?) in lower(v.title)) > 0
+                      or position(lower(?) in lower(v.content)) > 0)
+                """
               : " and position(lower(?) in lower(v.title)) > 0";
       args.add(search);
       if (includeContent) args.add(search);
