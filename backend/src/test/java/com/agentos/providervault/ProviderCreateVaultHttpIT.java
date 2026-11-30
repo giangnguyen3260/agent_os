@@ -88,6 +88,10 @@ import org.springframework.test.context.DynamicPropertySource;
       "agentos.execution.unsent-recovery.enabled=true",
       "agentos.mission-graph-completion.enabled=true",
       "agentos.execution.dependency-context.enabled=true",
+      "agentos.memory.enabled=true",
+      "agentos.execution.memory-context.enabled=true",
+      "agentos.knowledge.enabled=true",
+      "agentos.execution.knowledge-context.enabled=true",
       "agentos.mission-plan-proposal.enabled=true",
       "agentos.mission-execution-controls.enabled=true",
       "agentos.execution.openai.enabled=true",
@@ -1084,8 +1088,15 @@ values(?,?,?,?,0,1,1,?,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
                         ? java.util.Set.of("Graph B", "Graph C")
                         : java.util.Set.of("Graph A");
             var titles = new java.util.HashSet<String>();
-            boolean matched = messages.size() == (expected.isEmpty() ? 2 : 3);
-            if (!expected.isEmpty() && messages.size() == 3) {
+            int referenceStart = expected.isEmpty() ? 1 : 2;
+            boolean matched = messages.size() == referenceStart + 3;
+            if (matched) {
+              matched =
+                  hasReference(messages.path(referenceStart), "content", "Demo memory fixture")
+                      && hasReference(
+                          messages.path(referenceStart + 1), "excerpt", "Demo knowledge fixture");
+            }
+            if (!expected.isEmpty() && messages.size() > 1) {
               var context = json.readTree(messages.get(1).path("content").asText());
               for (var input : context.path("inputs")) {
                 String name = input.path("title").asText();
@@ -1340,7 +1351,7 @@ values(?,?,?,?,0,1,1,?,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
         assertThat(((Number) toolInput.get("code_points")).intValue())
             .isEqualTo(toolText.codePointCount(0, toolText.length()));
         assertThat(dependencyContextMatched.get())
-            .as("Provider receives exact direct predecessor outputs as data")
+            .as("Provider receives exact prerequisite, Memory and Knowledge references")
             .isTrue();
         assertThat(
                 jdbc.queryForObject(
@@ -2073,6 +2084,19 @@ values(?,?,?,?,0,1,1,?,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
             (String) persisted.get("external_key_version")),
         (String) persisted.get("hmac_key_version"),
         (String) persisted.get("verifier"));
+  }
+
+  private boolean hasReference(
+      com.fasterxml.jackson.databind.JsonNode message, String field, String expected)
+      throws java.io.IOException {
+    if (!"user".equals(message.path("role").asText())) return false;
+    String envelope = message.path("content").asText();
+    int split = envelope.indexOf('\n');
+    if (split < 0) return false;
+    var entries = json.readTree(envelope.substring(split + 1));
+    return entries.isArray()
+        && entries.size() == 1
+        && entries.path(0).path(field).asText().equals(expected);
   }
 
   private Socket partialUpload(String path, String cookie, String csrfHeader, String csrf, UUID key)

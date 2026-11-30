@@ -36,6 +36,31 @@ test('accepted diamond graph admits all Runs and releases dependencies after exa
     .fill(process.env.PROVIDER_VAULT_PASSWORD);
   await page.getByRole('button', {name: 'Đăng nhập', exact: true}).click();
   await expect(page).toHaveURL(/\/workspace$/);
+  const base = `/api/v1/organizations/${org}`;
+  const csrfResponse = await page.request.get('/api/v1/auth/csrf');
+  expect(csrfResponse.status()).toBe(200);
+  const csrf = (await csrfResponse.json()).data;
+  expect(csrf.headerName).toBe('X-CSRF-TOKEN');
+  const headers = {[csrf.headerName]: csrf.token};
+  const memory = await page.request.post(`${base}/memory`, {
+    headers,
+    data: {scope: 'MISSION', teamId: team, missionId: mission, content: 'Demo memory fixture'},
+  });
+  expect(memory.status()).toBe(201);
+  const knowledge = await page.request.post(`${base}/knowledge/documents`, {
+    headers,
+    data: {title: 'Demo knowledge guide', format: 'TEXT', content: 'Demo knowledge fixture'},
+  });
+  expect(knowledge.status()).toBe(201);
+  const documentId = (await knowledge.json()).data.id;
+  const linked = await page.request.put(
+    `${base}/knowledge/documents/${documentId}/missions/${mission}`,
+    {headers, params: {teamId: team}},
+  );
+  expect(linked.status()).toBe(200);
+  expect((await linked.json()).data).toEqual(
+    expect.arrayContaining([expect.objectContaining({teamId: team, missionId: mission})]),
+  );
   await page.goto(path);
   await page
     .getByLabel(
@@ -80,7 +105,10 @@ test('accepted diamond graph admits all Runs and releases dependencies after exa
     await task(name)
       .getByRole('link', {name: 'Xem trước và Start Run', exact: true})
       .click();
-    await expect(page.getByLabel('Request đề xuất')).toContainText(name);
+    const preview = page.getByLabel('Request đề xuất');
+    await expect(preview).toContainText(name);
+    await expect(preview).toContainText('Demo memory fixture');
+    await expect(preview).toContainText('Demo knowledge fixture');
     if(name==='Graph A'){
       const startPath=new URL(page.url()).pathname;
       const id=startPath.match(/execution-runs\/([0-9a-f-]{36})\/start$/)?.[1];
