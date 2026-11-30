@@ -228,10 +228,10 @@ class MemoryIntegrationTest {
     knowledge.create(
         org.org(), org.actor(), new KnowledgeDocuments.Input("Cẩm nang 1000", format, "Other"));
     knowledge.create(other.org(), other.actor(), draft);
-    assertThat(knowledge.list(org.org(), org.actor(), "100%", false, null))
+    assertThat(knowledge.list(org.org(), org.actor(), "100%", false, false, null))
         .extracting(KnowledgeDocuments.Summary::title)
         .containsExactly("Cẩm nang 100%");
-    assertThat(knowledge.list(org.org(), org.actor(), "100%", false, source.id())).isEmpty();
+    assertThat(knowledge.list(org.org(), org.actor(), "100%", false, false, source.id())).isEmpty();
     assertThatThrownBy(() -> knowledge.get(other.org(), other.actor(), source.id()))
         .isInstanceOf(KnowledgeDocuments.Missing.class);
     assertThatThrownBy(() -> knowledge.get(org.org(), other.actor(), source.id()))
@@ -244,12 +244,57 @@ class MemoryIntegrationTest {
     assertThatThrownBy(() -> knowledge.edit(org.org(), org.actor(), source.id(), 1, draft))
         .isInstanceOf(KnowledgeDocuments.Conflict.class);
     assertThat(knowledge.archive(org.org(), org.actor(), source.id(), 2).archived()).isTrue();
-    assertThat(knowledge.list(org.org(), org.actor(), null, true, null))
+    assertThat(knowledge.list(org.org(), org.actor(), null, false, true, null))
         .extracting(KnowledgeDocuments.Summary::id)
         .containsExactly(source.id());
     assertThat(knowledge.history(org.org(), org.actor(), source.id(), 3L))
         .extracting(KnowledgeDocuments.Version::content)
         .containsExactly(correction.content(), draft.content());
+  }
+
+  @Test
+  void contentSearchUsesOnlyCurrentAuthorizedVersionsAndReturnsSummaries() throws Exception {
+    var f = fixture();
+    var other = fixture();
+    var format = KnowledgeDocuments.Format.TEXT;
+    var input = new KnowledgeDocuments.Input("Operations", format, "Keep 100%_of the result");
+    var first = knowledge.create(f.org(), f.actor(), input);
+    var archived = knowledge.create(f.org(), f.actor(), input);
+    knowledge.archive(f.org(), f.actor(), archived.id(), 1);
+    knowledge.create(other.org(), other.actor(), input);
+    knowledge.create(
+        f.org(),
+        f.actor(),
+        new KnowledgeDocuments.Input("Different", format, "Keep 100%Xof the result"));
+    String query = "100%_OF";
+    assertThat(knowledge.list(f.org(), f.actor(), query, false, false, null)).isEmpty();
+    assertThat(knowledge.list(f.org(), f.actor(), query, true, false, null))
+        .extracting(KnowledgeDocuments.Summary::id)
+        .containsExactly(first.id());
+    assertThat(knowledge.list(f.org(), f.actor(), query, true, false, first.id())).isEmpty();
+    assertThat(knowledge.list(f.org(), f.actor(), query, true, true, null))
+        .extracting(KnowledgeDocuments.Summary::id)
+        .containsExactly(archived.id());
+
+    var auth = authentication(new UsernamePasswordAuthenticationToken(f.actor(), null, List.of()));
+    mvc.perform(
+            get("/api/v1/organizations/" + f.org() + "/knowledge/documents")
+                .param("query", query)
+                .param("includeContent", "true")
+                .with(auth))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.data.length()").value(1))
+        .andExpect(jsonPath("$.data[0].title").value("Operations"))
+        .andExpect(jsonPath("$.data[0].content").doesNotExist());
+
+    knowledge.edit(
+        f.org(),
+        f.actor(),
+        first.id(),
+        1,
+        new KnowledgeDocuments.Input("Operations", format, "Revised"));
+    assertThat(knowledge.list(f.org(), f.actor(), query, true, false, null)).isEmpty();
   }
 
   @Test
@@ -297,7 +342,7 @@ class MemoryIntegrationTest {
     mvc.perform(post(path).with(auth).with(csrf()).contentType("application/json").content(body))
         .andExpect(status().isServiceUnavailable())
         .andExpect(header().string("Cache-Control", "no-store"));
-    assertThat(knowledge.list(f.org(), f.actor(), null, false, null)).isEmpty();
+    assertThat(knowledge.list(f.org(), f.actor(), null, false, false, null)).isEmpty();
   }
 
   @Test

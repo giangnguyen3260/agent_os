@@ -2,11 +2,11 @@
 
 Enable the admin library with `agentos.knowledge.enabled=true`. Workspace administrators can open **Tài liệu kiến thức** from the dashboard. The library accepts pasted text and imported UTF-8 `.txt`, `.md`, or `.markdown` content. The browser reads the text locally and sends the reviewed title, format and text on save. Titles are limited to 200 characters and content to 32,000 UTF-16 code units. The screen displays the source as literal text, including Markdown and embedded markup.
 
-The library belongs to one organization. It supports literal case-insensitive title search, active and archived lists, revision history, editing and archiving. The organization scope and fresh ADMIN role are checked for every operation. The API excludes document bodies from collection responses and marks responses as private to the browser session with `Cache-Control: no-store`.
+The library belongs to one organization. It supports literal case-insensitive title search with optional content matching, active and archived lists, revision history, editing and archiving. The organization scope and fresh ADMIN role are checked for every operation. The API excludes document bodies from collection responses and marks responses as private to the browser session with `Cache-Control: no-store`.
 
 | Method and path below `/api/v1/organizations/{org}/knowledge/documents` | Behavior |
 | --- | --- |
-| GET collection | Optional `query`, `archived` (default false) and exclusive UUID `after`. Up to 50 summaries. |
+| GET collection | Optional `query`, `includeContent` (default false), `archived` (default false) and exclusive UUID `after`. Up to 50 summaries. |
 | GET `/{id}` | Current revision and archive status. |
 | GET `/{id}/versions` | Up to 10 revisions in descending order. Optional exclusive `before`. |
 | POST collection | Create from `title`, `format` (`TEXT` or `MARKDOWN`) and `content`. |
@@ -24,7 +24,7 @@ In a document's **Mission dùng tài liệu** section, an administrator can atta
 
 Set `agentos.execution.knowledge-context.enabled=true` to include the latest active versions of linked documents in OpenAI Task and Run preflight. The exact organization, Team and Mission come from the saved execution. Each reference includes document ID, title, format, revision and up to 400 Unicode code points from the beginning of the document, with a truncation marker. References are ordered by document ID and packed into a 4 KiB UTF-8 envelope. A reference that would exceed the envelope is skipped. The provider's existing aggregate request size limits still apply.
 
-The administrator sees exactly which excerpts will be sent. A change to those excerpts or revisions before confirmation invalidates the preview. Once approved, the exact request is retained as part of the execution record. Detaching or archiving a document affects new previews. The feature defaults off. Search across document bodies remains a separate deliverable.
+The administrator sees exactly which excerpts will be sent. A change to those excerpts or revisions before confirmation invalidates the preview. Once approved, the exact request is retained as part of the execution record. Detaching or archiving a document affects new previews. The feature defaults off.
 
 ## Import from a URL
 
@@ -45,3 +45,7 @@ Set `agentos.knowledge.import.repository-files` to a comma-separated subset of `
 Set `agentos.knowledge.sync.enabled=true` to enable the server worker. It defaults to false. In a saved document, an administrator can set or remove a synchronization URL in **Đồng bộ nguồn**. It must be present in `agentos.knowledge.import.allowed-urls`. To pick up upstream edits, use an approved URL whose content changes. Commit-pinned URLs continue to resolve to that commit.
 
 The worker checks up to four due documents per sweep (default delay 60 seconds), then schedules each checked document again after 15 minutes. Changed content or format creates a new document version and preserves the title. Network failures retry. Local revision changes, archive, removal of the URL from the allowlist, and loss of the configuring administrator's authority pause the binding. Re-enabling a paused binding accepts the current saved revision as its new baseline. Source fetches run outside database locks and a stale result is discarded when the binding or document changes.
+
+## Search document content
+
+Enable **Tìm cả trong nội dung** to look for a literal substring in either the title or body of the current revision. The active or archived view determines which documents are eligible. The list keeps the selected search scope for subsequent pages, and returns only document summaries. Historic revisions remain available through document history.

@@ -57,16 +57,28 @@ where d.organization_id=?
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public List<Summary> list(
-      UUID org, HumanIdentity actor, String query, boolean archived, UUID after) {
+      UUID org,
+      HumanIdentity actor,
+      String query,
+      boolean includeContent,
+      boolean archived,
+      UUID after) {
     OrganizationAdminAccess.require(jdbc, org, actor, false);
     String search = query == null ? "" : query.strip();
     if (search.length() > 200 || search.indexOf(0) >= 0)
-      throw new IllegalArgumentException("Invalid title search");
+      throw new IllegalArgumentException("Invalid document search");
     var args = new java.util.ArrayList<Object>(List.of(org, archived));
     String condition = "";
     if (!search.isEmpty()) {
-      condition = " and position(lower(?) in lower(v.title)) > 0";
+      condition =
+          includeContent
+              ? """
+                 and (position(lower(?) in lower(v.title)) > 0
+                      or position(lower(?) in lower(v.content)) > 0)
+                """
+              : " and position(lower(?) in lower(v.title)) > 0";
       args.add(search);
+      if (includeContent) args.add(search);
     }
     if (after != null) {
       condition += " and d.id>?";
