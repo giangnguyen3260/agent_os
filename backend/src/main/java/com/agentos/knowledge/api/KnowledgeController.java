@@ -3,6 +3,7 @@ package com.agentos.knowledge.api;
 import com.agentos.auth.HumanIdentity;
 import com.agentos.common.api.ApiResponse;
 import com.agentos.knowledge.application.KnowledgeDocuments;
+import com.agentos.knowledge.application.KnowledgeGithubTree;
 import com.agentos.knowledge.application.KnowledgeMissionAssignments;
 import com.agentos.knowledge.application.KnowledgeUrlImport;
 import java.util.List;
@@ -34,15 +35,27 @@ public class KnowledgeController {
 
   private final KnowledgeDocuments documents;
   private final KnowledgeUrlImport urlImport;
+  private final KnowledgeGithubTree githubTree;
   private final KnowledgeMissionAssignments assignments;
 
   public KnowledgeController(
       KnowledgeDocuments documents,
       KnowledgeMissionAssignments assignments,
-      KnowledgeUrlImport urlImport) {
+      KnowledgeUrlImport urlImport,
+      KnowledgeGithubTree githubTree) {
     this.documents = documents;
     this.assignments = assignments;
     this.urlImport = urlImport;
+    this.githubTree = githubTree;
+  }
+
+  @GetMapping("/repository-tree")
+  public ResponseEntity<ApiResponse<KnowledgeGithubTree.Result>> repositoryTree(
+      @PathVariable UUID org,
+      @AuthenticationPrincipal HumanIdentity actor,
+      @RequestParam String repository,
+      @RequestParam String commit) {
+    return view(githubTree.browse(org, actor, repository, commit));
   }
 
   @GetMapping("/repository-files")

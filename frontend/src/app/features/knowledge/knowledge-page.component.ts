@@ -47,6 +47,10 @@ interface RepositoryFile {
   path: string;
   url: string;
 }
+interface RepositoryTree {
+  files: {path: string; url: string | null}[];
+  limited: boolean;
+}
 const emptyDraft = (): Draft => ({title: '', format: 'TEXT', content: ''});
 
 @Component({
@@ -82,6 +86,7 @@ export class KnowledgePageComponent {
   readonly repositoryFiles = signal<RepositoryFile[] | null>(null);
   readonly repositoryUrl = signal('');
   readonly repositorySearch = signal('');
+  readonly repositoryTree = signal<RepositoryTree | null>(null);
   readonly assignmentMission = signal('');
   readonly validId = uuid;
   private searchApplied = '';
@@ -134,6 +139,7 @@ export class KnowledgePageComponent {
     this.repositoryFiles.set(null);
     this.repositoryUrl.set('');
     this.repositorySearch.set('');
+    this.repositoryTree.set(null);
     this.assignmentMission.set('');
     this.uncertain.set(false);
     this.confirmed.set(false);
@@ -259,8 +265,31 @@ export class KnowledgePageComponent {
       );
       if (!active()) return;
       this.repositoryFiles.set(data);
-      this.repositoryUrl.set('');
+      this.selectRepositoryFile('');
       this.repositorySearch.set('');
+    });
+  }
+
+  selectRepositoryFile(url: string) {
+    this.repositoryUrl.set(url);
+    this.repositoryTree.set(null);
+  }
+
+  browseRepositoryTree() {
+    const selection = this.repositoryFiles()?.find(
+      file => file.url === this.repositoryUrl(),
+    );
+    if (!selection) return;
+    this.repositoryTree.set(null);
+    return this.run(async (base, active) => {
+      const {data} = await this.request<RepositoryTree>(
+        'GET',
+        `${base}/repository-tree`,
+        {
+          params: {repository: selection.repository, commit: selection.commit},
+        },
+      );
+      if (active()) this.repositoryTree.set(data);
     });
   }
 
