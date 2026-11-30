@@ -13,7 +13,7 @@ The library belongs to one organization. It supports literal case-insensitive ti
 | PATCH `/{id}` | Replace title, format and content with an `expectedRevision`. |
 | DELETE `/{id}` | Archive with `expectedRevision` in the query string. History stays readable. |
 
-Mutating requests require CSRF. Stale revisions return HTTP 409. Archive is irreversible through this API and adds the final version to the existing history. Knowledge documents have their own storage and are outside the archived Memory cleanup policy. Binary files, repository browsing and automatic synchronization remain separate deliverables.
+Mutating requests require CSRF. Stale revisions return HTTP 409. Archive is irreversible through this API and adds the final version to the existing history. Knowledge documents have their own storage and are outside the archived Memory cleanup policy. Binary files and automatic synchronization remain separate deliverables.
 
 ## Mission references in OpenAI execution
 
@@ -28,8 +28,14 @@ The administrator sees exactly which excerpts will be sent. A change to those ex
 
 ## Import from a URL
 
-Set `agentos.knowledge.import.allowed-urls` to a comma-separated list of exact HTTPS text or Markdown URLs hosted on trusted public domains. The list defaults to empty. To import a repository document, configure its direct raw-file URL, preferably pinned to a commit. Repository listing, credentials and automatic refresh are outside this workflow.
+Set `agentos.knowledge.import.allowed-urls` to a comma-separated list of exact HTTPS text or Markdown URLs hosted on trusted public domains. The list defaults to empty. To import a repository document, configure its direct raw-file URL, preferably pinned to a commit. Import accepts public documents. Credentials and automatic refresh are outside this workflow.
 
 **Nạp nội dung từ URL** loads a reviewable draft. It replaces the editor text and format while keeping an existing title. Nothing is persisted until the administrator uses the existing save action. Re-import and save to create a new revision of a changed source. The source URL is not saved.
 
 `POST /url-preview` accepts `{"url":"https://docs.example.com/guide.md"}`. The endpoint checks current organization ADMIN authority and CSRF. It fetches only exact configured URLs over HTTPS, without redirects, URL credentials, query strings, fragments or custom ports. The response must be UTF-8 plain text or Markdown and fit the existing document length limit and a 96,003-byte download limit. The whole fetch is capped at eight seconds. Configure allowlists only for trusted public hosts whose DNS is under trusted control, and use deployment egress rules for the configured destinations.
+
+## Browse approved GitHub files
+
+Set `agentos.knowledge.import.repository-files` to a comma-separated subset of `agentos.knowledge.import.allowed-urls`. Each entry must be a commit-pinned raw GitHub URL for a `.txt`, `.md` or `.markdown` file, in the form `https://raw.githubusercontent.com/{owner}/{repo}/{40-character-commit}/{path}`. The catalog defaults to empty and permits up to 100 files. Entries are visible to administrators in all workspaces, so include only public files intended for shared discovery.
+
+`GET /repository-files` returns repository, commit, path and URL from local configuration. Administrators can filter the catalog and select a file in the Knowledge editor. Fetching a selected file reuses the URL preview endpoint and the same explicit Save action. The catalog lists configured files, with live GitHub tree discovery and automatic synchronization left for future work.

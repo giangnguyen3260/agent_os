@@ -45,6 +45,12 @@ public class KnowledgeController {
     this.urlImport = urlImport;
   }
 
+  @GetMapping("/repository-files")
+  public ResponseEntity<ApiResponse<List<KnowledgeUrlImport.RepositoryFile>>> repositoryFiles(
+      @PathVariable UUID org, @AuthenticationPrincipal HumanIdentity actor) {
+    return view(urlImport.repositoryFiles(org, actor));
+  }
+
   @PostMapping("/url-preview")
   public ResponseEntity<ApiResponse<KnowledgeDocuments.Input>> urlPreview(
       @PathVariable UUID org,

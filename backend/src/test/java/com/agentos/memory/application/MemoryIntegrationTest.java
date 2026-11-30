@@ -273,6 +273,20 @@ class MemoryIntegrationTest {
   }
 
   @Test
+  void repositoryCatalogDefaultsEmptyAndRequiresCurrentAdmin() throws Exception {
+    var f = fixture();
+    String path = "/api/v1/organizations/" + f.org() + "/knowledge/documents/repository-files";
+    var auth = authentication(new UsernamePasswordAuthenticationToken(f.actor(), null, List.of()));
+    mvc.perform(get(path).with(auth))
+        .andExpect(status().isOk())
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.data").isEmpty());
+    jdbc.update(
+        "update organization_memberships set role='MEMBER' where organization_id=?", f.org());
+    mvc.perform(get(path).with(auth)).andExpect(status().isForbidden());
+  }
+
+  @Test
   void knowledgeUrlPreviewRequiresCsrfAndDisablesUnconfiguredFetches() throws Exception {
     var f = fixture();
     String path = "/api/v1/organizations/" + f.org() + "/knowledge/documents/url-preview";

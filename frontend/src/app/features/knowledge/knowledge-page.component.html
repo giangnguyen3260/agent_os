@@ -130,6 +130,65 @@
                 "
               />
             </label>
+            <button
+              type="button"
+              (click)="loadRepositoryFiles()"
+              [disabled]="busy()"
+            >
+              {{
+                repositoryFiles() === null
+                  ? 'Duyệt tệp GitHub đã cấu hình'
+                  : 'Tải lại danh sách tệp GitHub'
+              }}
+            </button>
+            @if (repositoryFiles(); as files) {
+              @if (files.length) {
+                <label
+                  >Tìm repository hoặc đường dẫn
+                  <input
+                    name="repositorySearch"
+                    maxlength="200"
+                    [disabled]="busy()"
+                    [ngModel]="repositorySearch()"
+                    (ngModelChange)="
+                      repositorySearch.set($event); repositoryUrl.set('')
+                    "
+                  />
+                </label>
+                @if (matchingRepositoryFiles(); as matches) {
+                  @if (matches.length) {
+                    <label for="repository-file">Tệp GitHub</label>
+                    <select
+                      id="repository-file"
+                      name="repositoryUrl"
+                      [disabled]="busy()"
+                      style="min-width: 0; width: 100%"
+                      [ngModel]="repositoryUrl()"
+                      (ngModelChange)="repositoryUrl.set($event)"
+                    >
+                      <option value="">Chọn tệp</option>
+                      @for (file of matches; track file.url) {
+                        <option [value]="file.url">
+                          {{ file.repository }} · {{ file.path }} ·
+                          {{ file.commit.slice(0, 8) }}
+                        </option>
+                      }
+                    </select>
+                    <button
+                      type="button"
+                      (click)="importUrl(repositoryUrl())"
+                      [disabled]="busy() || !repositoryUrl()"
+                    >
+                      Nạp tệp GitHub
+                    </button>
+                  } @else {
+                    <p>Không tìm thấy tệp phù hợp.</p>
+                  }
+                }
+              } @else {
+                <p>Chưa có tệp GitHub được cấu hình cho danh mục.</p>
+              }
+            }
             <label
               >URL tài liệu
               <input
