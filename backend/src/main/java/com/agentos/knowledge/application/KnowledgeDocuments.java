@@ -107,6 +107,25 @@ where d.organization_id=?
   }
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  public Version revision(UUID org, HumanIdentity actor, UUID id, int revision) {
+    OrganizationAdminAccess.require(jdbc, org, actor, false);
+    if (revision < 1) throw new IllegalArgumentException("Invalid revision");
+    return jdbc
+        .query(
+            "select "
+                + VERSION_FIELDS
+                + " from knowledge_document_versions v"
+                + " where v.organization_id=? and v.document_id=? and v.revision=?",
+            (rs, n) -> version(rs, 1),
+            org,
+            id,
+            revision)
+        .stream()
+        .findFirst()
+        .orElseThrow(Missing::new);
+  }
+
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public List<Version> history(UUID org, HumanIdentity actor, UUID id, Long before) {
     OrganizationAdminAccess.require(jdbc, org, actor, false);
     if (before != null && before < 1) throw new IllegalArgumentException("Invalid revision cursor");

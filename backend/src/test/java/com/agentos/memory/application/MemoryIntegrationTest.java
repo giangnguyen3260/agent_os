@@ -253,6 +253,52 @@ class MemoryIntegrationTest {
   }
 
   @Test
+  void downloadReturnsTheExactRevisionAndHonorsWorkspaceAuthority() throws Exception {
+    var f = fixture();
+    var other = fixture();
+    String original = "# Hướng dẫn\n<b>Nội dung gốc</b>\n";
+    var document =
+        knowledge.create(
+            f.org(),
+            f.actor(),
+            new KnowledgeDocuments.Input(
+                "Vietnamese guide", KnowledgeDocuments.Format.MARKDOWN, original));
+    knowledge.edit(
+        f.org(),
+        f.actor(),
+        document.id(),
+        1,
+        new KnowledgeDocuments.Input("Replacement", KnowledgeDocuments.Format.TEXT, "New body"));
+    knowledge.archive(f.org(), f.actor(), document.id(), 2);
+    String route = "/knowledge/documents/" + document.id() + "/versions/";
+    String base = "/api/v1/organizations/" + f.org() + route;
+    var auth = authentication(new UsernamePasswordAuthenticationToken(f.actor(), null, List.of()));
+    var response =
+        mvc.perform(get(base + "1/download").with(auth))
+            .andExpect(status().isOk())
+            .andExpect(header().string("Content-Type", "text/plain;charset=UTF-8"))
+            .andExpect(
+                header()
+                    .string(
+                        "Content-Disposition",
+                        "attachment; filename=\"knowledge-" + document.id() + "-v1.md\""))
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+            .andReturn()
+            .getResponse();
+    assertThat(response.getContentAsByteArray())
+        .isEqualTo(original.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    mvc.perform(get(base + "4/download").with(auth)).andExpect(status().isNotFound());
+    var otherAuth =
+        authentication(new UsernamePasswordAuthenticationToken(other.actor(), null, List.of()));
+    mvc.perform(get("/api/v1/organizations/" + other.org() + route + "1/download").with(otherAuth))
+        .andExpect(status().isNotFound());
+    jdbc.update(
+        "update organization_memberships set role='MEMBER' where organization_id=?", f.org());
+    mvc.perform(get(base + "1/download").with(auth)).andExpect(status().isForbidden());
+  }
+
+  @Test
   void restoringArchivedKnowledgeChecksRevisionAndAppendsHistory() throws Exception {
     var f = fixture();
     var input = new KnowledgeDocuments.Input("Guide", KnowledgeDocuments.Format.TEXT, "Original");

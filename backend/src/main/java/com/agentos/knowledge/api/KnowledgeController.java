@@ -7,10 +7,13 @@ import com.agentos.knowledge.application.KnowledgeGithubTree;
 import com.agentos.knowledge.application.KnowledgeMissionAssignments;
 import com.agentos.knowledge.application.KnowledgeSourceSync;
 import com.agentos.knowledge.application.KnowledgeUrlImport;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -170,6 +173,24 @@ public class KnowledgeController {
       @AuthenticationPrincipal HumanIdentity actor,
       @RequestParam(required = false) Long before) {
     return view(documents.history(org, actor, id, before));
+  }
+
+  @GetMapping("/{id}/versions/{revision}/download")
+  public ResponseEntity<byte[]> download(
+      @PathVariable UUID org,
+      @PathVariable UUID id,
+      @PathVariable int revision,
+      @AuthenticationPrincipal HumanIdentity actor) {
+    var version = documents.revision(org, actor, id, revision);
+    String suffix = version.format() == KnowledgeDocuments.Format.MARKDOWN ? ".md" : ".txt";
+    return ResponseEntity.ok()
+        .contentType(new MediaType("text", "plain", StandardCharsets.UTF_8))
+        .header(
+            HttpHeaders.CONTENT_DISPOSITION,
+            "attachment; filename=\"knowledge-" + id + "-v" + revision + suffix + "\"")
+        .header(HttpHeaders.CACHE_CONTROL, "no-store")
+        .header("X-Content-Type-Options", "nosniff")
+        .body(version.content().getBytes(StandardCharsets.UTF_8));
   }
 
   @PostMapping
