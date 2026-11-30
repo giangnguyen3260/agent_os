@@ -11,6 +11,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -32,6 +33,8 @@ public class KnowledgeUrlImport {
   private static final Duration DEADLINE = Duration.ofSeconds(8);
   private static final Set<String> TYPES = Set.of("text/plain", "text/markdown", "text/x-markdown");
 
+  public record RepositoryFile(String repository, String commit, String path, String url) {}
+
   record Source(String type, byte[] body) {}
 
   public static final class Unavailable extends RuntimeException {}
@@ -40,23 +43,60 @@ public class KnowledgeUrlImport {
 
   private final JdbcTemplate jdbc;
   private final Set<URI> allowed;
+  private final List<RepositoryFile> repositoryFiles;
   private final Function<URI, Source> fetch;
 
   @Autowired
   public KnowledgeUrlImport(
-      JdbcTemplate jdbc, @Value("${agentos.knowledge.import.allowed-urls:}") String configured) {
-    this(jdbc, configured, transport());
+      JdbcTemplate jdbc,
+      @Value("${agentos.knowledge.import.allowed-urls:}") String configured,
+      @Value("${agentos.knowledge.import.repository-files:}") String visible) {
+    this(jdbc, configured, visible, transport());
   }
 
-  KnowledgeUrlImport(JdbcTemplate jdbc, String configured, Function<URI, Source> fetch) {
+  KnowledgeUrlImport(
+      JdbcTemplate jdbc, String configured, String visible, Function<URI, Source> fetch) {
     this.jdbc = jdbc;
     this.fetch = fetch;
-    this.allowed =
-        Arrays.stream(configured.split(",", -1))
-            .map(String::strip)
-            .filter(value -> !value.isEmpty())
-            .map(KnowledgeUrlImport::sourceUri)
-            .collect(Collectors.toUnmodifiableSet());
+    this.allowed = configuredUris(configured);
+    var catalog = configuredUris(visible);
+    if (catalog.size() > 100 || !allowed.containsAll(catalog))
+      throw new IllegalArgumentException(
+          "Repository catalog must be a subset of allowed URLs with at most 100 files");
+    this.repositoryFiles =
+        catalog.stream()
+            .map(KnowledgeUrlImport::repositoryFile)
+            .sorted(
+                Comparator.comparing(RepositoryFile::repository)
+                    .thenComparing(RepositoryFile::path)
+                    .thenComparing(RepositoryFile::commit))
+            .toList();
+  }
+
+  public List<RepositoryFile> repositoryFiles(UUID org, HumanIdentity actor) {
+    OrganizationAdminAccess.require(jdbc, org, actor, false);
+    return repositoryFiles;
+  }
+
+  private static Set<URI> configuredUris(String value) {
+    return Arrays.stream(value.split(",", -1))
+        .map(String::strip)
+        .filter(url -> !url.isEmpty())
+        .map(KnowledgeUrlImport::sourceUri)
+        .collect(Collectors.toUnmodifiableSet());
+  }
+
+  private static RepositoryFile repositoryFile(URI uri) {
+    String[] parts = uri.getPath().substring(1).split("/", 4);
+    if (!"raw.githubusercontent.com".equalsIgnoreCase(uri.getHost())
+        || parts.length != 4
+        || !parts[0].matches("[A-Za-z0-9][A-Za-z0-9-]{0,38}")
+        || !parts[1].matches("[A-Za-z0-9_.-]{1,100}")
+        || !parts[2].matches("[0-9a-fA-F]{40}")
+        || !parts[3].matches("(?i).+\\.(txt|md|markdown)"))
+      throw new IllegalArgumentException(
+          "Repository catalog needs a commit-pinned raw GitHub text URL");
+    return new RepositoryFile(parts[0] + "/" + parts[1], parts[2], parts[3], uri.toASCIIString());
   }
 
   public KnowledgeDocuments.Input preview(UUID org, HumanIdentity actor, String requestedUrl) {

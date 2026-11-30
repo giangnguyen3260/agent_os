@@ -41,6 +41,12 @@ interface Assignment {
   missionId: string;
   missionTitle: string;
 }
+interface RepositoryFile {
+  repository: string;
+  commit: string;
+  path: string;
+  url: string;
+}
 const emptyDraft = (): Draft => ({title: '', format: 'TEXT', content: ''});
 
 @Component({
@@ -73,6 +79,9 @@ export class KnowledgePageComponent {
   readonly assignments = signal<Assignment[] | null>(null);
   readonly assignmentTeam = signal('');
   readonly sourceUrl = signal('');
+  readonly repositoryFiles = signal<RepositoryFile[] | null>(null);
+  readonly repositoryUrl = signal('');
+  readonly repositorySearch = signal('');
   readonly assignmentMission = signal('');
   readonly validId = uuid;
   private searchApplied = '';
@@ -122,6 +131,9 @@ export class KnowledgePageComponent {
     this.assignments.set(null);
     this.assignmentTeam.set('');
     this.sourceUrl.set('');
+    this.repositoryFiles.set(null);
+    this.repositoryUrl.set('');
+    this.repositorySearch.set('');
     this.assignmentMission.set('');
     this.uncertain.set(false);
     this.confirmed.set(false);
@@ -239,8 +251,30 @@ export class KnowledgePageComponent {
     });
   }
 
-  importUrl() {
-    const url = this.sourceUrl().trim();
+  loadRepositoryFiles() {
+    return this.run(async (base, active) => {
+      const {data} = await this.request<RepositoryFile[]>(
+        'GET',
+        `${base}/repository-files`,
+      );
+      if (!active()) return;
+      this.repositoryFiles.set(data);
+      this.repositoryUrl.set('');
+      this.repositorySearch.set('');
+    });
+  }
+
+  matchingRepositoryFiles() {
+    const search = this.repositorySearch().trim().toLowerCase();
+    return (this.repositoryFiles() ?? []).filter(file =>
+      `${file.repository}/${file.path} ${file.commit}`
+        .toLowerCase()
+        .includes(search),
+    );
+  }
+
+  importUrl(requested = this.sourceUrl()) {
+    const url = requested.trim();
     if (!url || this.selected()?.archived) return;
     return this.run(async (base, active) => {
       const headers = await this.csrfHeaders();

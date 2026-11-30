@@ -4,6 +4,8 @@ const org = '77777777-7777-4777-8777-777777777777';
 const id = '75000000-0000-4000-8000-000000000003';
 const team = '75000000-0000-4000-8000-000000000004';
 const mission = '75000000-0000-4000-8000-000000000005';
+const commit = 'a'.repeat(40);
+const githubFile = `https://raw.githubusercontent.com/example/manual/${commit}/docs/Guide.md`;
 const path = `/workspace/${org}/knowledge`;
 const base = `/api/v1/organizations/${org}/knowledge/documents`;
 
@@ -52,10 +54,25 @@ async function mock(page) {
           : [];
       return reply(state.links);
     }
+    if (url.pathname === `${base}/repository-files`) {
+      expect(method).toBe('GET');
+      return reply([
+        {
+          repository: 'example/manual',
+          commit,
+          path: 'docs/Guide.md',
+          url: githubFile,
+        },
+      ]);
+    }
     if (url.pathname === `${base}/url-preview`) {
       expect(method).toBe('POST');
       expect(request.headers()['x-csrf-token']).toBe('fixture');
-      if (request.postDataJSON().url !== 'https://docs.example.com/guide.md')
+      if (
+        !['https://docs.example.com/guide.md', githubFile].includes(
+          request.postDataJSON().url,
+        )
+      )
         return route.fulfill({status: 400});
       return reply({
         title: 'guide',
@@ -250,4 +267,25 @@ test('approved URL imports into a draft and only saves after review', async ({
     format: 'MARKDOWN',
     content: '# Reviewed snapshot',
   });
+});
+
+test('repository catalog filters pinned files and imports the selected draft', async ({
+  page,
+}) => {
+  const state = await mock(page);
+  await page.goto(path);
+  await page.getByRole('button', {name: 'Tạo tài liệu', exact: true}).click();
+  await page
+    .getByRole('button', {name: 'Duyệt tệp GitHub đã cấu hình'})
+    .click();
+  const query = page.getByLabel('Tìm repository hoặc đường dẫn');
+  await query.fill('missing');
+  await expect(page.getByText('Không tìm thấy tệp phù hợp.')).toBeVisible();
+  await query.fill('docs/guide');
+  await page.getByLabel('Tệp GitHub', {exact: true}).selectOption(githubFile);
+  await page.getByRole('button', {name: 'Nạp tệp GitHub'}).click();
+  await expect(page.getByLabel('Nội dung', {exact: true})).toHaveValue(
+    '# Reviewed snapshot',
+  );
+  expect(state.writes).toHaveLength(0);
 });
