@@ -13,7 +13,7 @@ The library belongs to one organization. It supports literal case-insensitive ti
 | PATCH `/{id}` | Replace title, format and content with an `expectedRevision`. |
 | DELETE `/{id}` | Archive with `expectedRevision` in the query string. History stays readable. |
 
-Mutating requests require CSRF. Stale revisions return HTTP 409. Archive is irreversible through this API and adds the final version to the existing history. Knowledge documents have their own storage and are outside the archived Memory cleanup policy. Binary files and automatic synchronization remain separate deliverables.
+Mutating requests require CSRF. Stale revisions return HTTP 409. Archive is irreversible through this API and adds the final version to the existing history. Knowledge documents have their own storage and are outside the archived Memory cleanup policy. Binary files remain a separate deliverable.
 
 ## Mission references in OpenAI execution
 
@@ -38,4 +38,10 @@ Set `agentos.knowledge.import.allowed-urls` to a comma-separated list of exact H
 
 Set `agentos.knowledge.import.repository-files` to a comma-separated subset of `agentos.knowledge.import.allowed-urls`. Each entry must be a commit-pinned raw GitHub URL for a `.txt`, `.md` or `.markdown` file, in the form `https://raw.githubusercontent.com/{owner}/{repo}/{40-character-commit}/{path}`. The catalog defaults to empty and permits up to 100 files. Entries are visible to administrators in all workspaces, so include only public files intended for shared discovery.
 
-`GET /repository-files` returns repository, commit, path and URL from local configuration. Administrators can filter the catalog and select a file in the Knowledge editor. Fetching a selected file reuses the URL preview endpoint and the same explicit Save action. From a catalog selection, **Đọc cây tệp từ GitHub** discovers text and Markdown files in that public repository at the selected commit. The server resolves the commit's tree SHA using the public GitHub REST API, then requests the recursive tree. It lists at most 200 regular files that meet the import format, path and size limits and marks partial results. Import is available for exact URLs in `allowed-urls`. Discovered paths outside that list can be viewed as names in the tree. Automatic synchronization remains a separate deliverable.
+`GET /repository-files` returns repository, commit, path and URL from local configuration. Administrators can filter the catalog and select a file in the Knowledge editor. Fetching a selected file reuses the URL preview endpoint and the same explicit Save action. From a catalog selection, **Đọc cây tệp từ GitHub** discovers text and Markdown files in that public repository at the selected commit. The server resolves the commit's tree SHA using the public GitHub REST API, then requests the recursive tree. It lists at most 200 regular files that meet the import format, path and size limits and marks partial results. Import is available for exact URLs in `allowed-urls`. Discovered paths outside that list can be viewed as names in the tree. For changing content, configure a separate approved URL that serves the latest version.
+
+## Scheduled source synchronization
+
+Set `agentos.knowledge.sync.enabled=true` to enable the server worker. It defaults to false. In a saved document, an administrator can set or remove a synchronization URL in **Đồng bộ nguồn**. It must be present in `agentos.knowledge.import.allowed-urls`. To pick up upstream edits, use an approved URL whose content changes. Commit-pinned URLs continue to resolve to that commit.
+
+The worker checks up to four due documents per sweep (default delay 60 seconds), then schedules each checked document again after 15 minutes. Changed content or format creates a new document version and preserves the title. Network failures retry. Local revision changes, archive, removal of the URL from the allowlist, and loss of the configuring administrator's authority pause the binding. Re-enabling a paused binding accepts the current saved revision as its new baseline. Source fetches run outside database locks and a stale result is discarded when the binding or document changes.

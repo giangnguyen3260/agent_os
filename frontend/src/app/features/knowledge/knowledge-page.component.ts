@@ -51,6 +51,11 @@ interface RepositoryTree {
   files: {path: string; url: string | null}[];
   limited: boolean;
 }
+interface SourceSync {
+  enabled: boolean;
+  url: string | null;
+  status: 'ACTIVE' | 'ERROR' | 'PAUSED' | null;
+}
 const emptyDraft = (): Draft => ({title: '', format: 'TEXT', content: ''});
 
 @Component({
@@ -83,6 +88,8 @@ export class KnowledgePageComponent {
   readonly assignments = signal<Assignment[] | null>(null);
   readonly assignmentTeam = signal('');
   readonly sourceUrl = signal('');
+  readonly sourceSync = signal<SourceSync | null>(null);
+  readonly syncUrl = signal('');
   readonly repositoryFiles = signal<RepositoryFile[] | null>(null);
   readonly repositoryUrl = signal('');
   readonly repositorySearch = signal('');
@@ -136,6 +143,8 @@ export class KnowledgePageComponent {
     this.assignments.set(null);
     this.assignmentTeam.set('');
     this.sourceUrl.set('');
+    this.sourceSync.set(null);
+    this.syncUrl.set('');
     this.repositoryFiles.set(null);
     this.repositoryUrl.set('');
     this.repositorySearch.set('');
@@ -254,6 +263,63 @@ export class KnowledgePageComponent {
       if (!active()) return;
       this.versions.set(more ? [...this.versions(), ...data] : data);
       this.historyCursor.set(data.length === 10 ? data.at(-1)!.revision : null);
+    });
+  }
+
+  loadSourceSync() {
+    const document = this.selected();
+    if (!document) return;
+    return this.run(async (base, active) => {
+      const {data} = await this.request<SourceSync>(
+        'GET',
+        `${base}/${document.id}/source-sync`,
+      );
+      if (!active()) return;
+      this.sourceSync.set(data);
+      this.syncUrl.set(data.url ?? '');
+    });
+  }
+
+  configureSourceSync(enable: boolean) {
+    const document = this.selected();
+    const url = this.syncUrl().trim();
+    if (
+      !document ||
+      (enable && (!url || !this.sourceSync()?.enabled || document.archived))
+    )
+      return;
+    return this.run(async (base, active) => {
+      const headers = await this.csrfHeaders();
+      if (!active()) return;
+      try {
+        const {data} = await this.request<SourceSync>(
+          enable ? 'PUT' : 'DELETE',
+          `${base}/${document.id}/source-sync`,
+          {
+            headers,
+            params: {expectedRevision: document.version.revision},
+            body: enable ? {url} : undefined,
+          },
+        );
+        if (!active()) return;
+        this.sourceSync.set(data);
+        this.syncUrl.set(data.url ?? '');
+        this.notice.set(
+          enable ? 'Đã bật đồng bộ nguồn.' : 'Đã tắt đồng bộ nguồn.',
+        );
+      } catch (error) {
+        if (!active()) return;
+        const status = error instanceof HttpErrorResponse ? error.status : 0;
+        if (status === 401 || status === 403) throw error;
+        this.sourceSync.set(null);
+        this.error.set(
+          status === 409
+            ? 'Tài liệu đã đổi phiên bản. Tải lại tài liệu trước khi thay đổi đồng bộ.'
+            : status === 400
+              ? 'URL cần khớp với một nguồn đã được cấu hình.'
+              : 'Không xác nhận được trạng thái đồng bộ. Tải lại cấu hình để kiểm tra.',
+        );
+      }
     });
   }
 

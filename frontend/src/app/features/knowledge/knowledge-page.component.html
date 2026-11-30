@@ -275,6 +275,63 @@
           }
         }
         @if (selected(); as document) {
+          <h3>Đồng bộ nguồn</h3>
+          <button type="button" (click)="loadSourceSync()" [disabled]="busy()">
+            Xem cấu hình đồng bộ
+          </button>
+          @if (sourceSync(); as settings) {
+            @if (!settings.enabled) {
+              <p>Máy chủ đang tắt đồng bộ tự động.</p>
+            }
+            @switch (settings.status) {
+              @case ('ACTIVE') {
+                <p>Đang đồng bộ từ {{ settings.url }}</p>
+              }
+              @case ('ERROR') {
+                <p>Lần đọc nguồn gần nhất thất bại. Hệ thống sẽ thử lại.</p>
+              }
+              @case ('PAUSED') {
+                <p>
+                  Đồng bộ đã tạm dừng. Tải lại tài liệu và bật lại để tiếp tục.
+                </p>
+              }
+              @default {
+                <p>Tài liệu chưa liên kết nguồn đồng bộ.</p>
+              }
+            }
+            @if (settings.enabled && !document.archived) {
+              <form (ngSubmit)="configureSourceSync(true)">
+                <label
+                  >URL đồng bộ
+                  <input
+                    type="url"
+                    name="syncUrl"
+                    maxlength="2048"
+                    [ngModel]="syncUrl()"
+                    (ngModelChange)="syncUrl.set($event)"
+                    [disabled]="busy()"
+                    required
+                  />
+                </label>
+                <p>
+                  Khi nguồn đổi, hệ thống tự lưu phiên bản mới. Đồng bộ tạm dừng
+                  nếu tài liệu được sửa tại chỗ.
+                </p>
+                <button type="submit" [disabled]="busy() || !syncUrl().trim()">
+                  Bật đồng bộ nguồn
+                </button>
+              </form>
+            }
+            @if (settings.url) {
+              <button
+                type="button"
+                (click)="configureSourceSync(false)"
+                [disabled]="busy()"
+              >
+                Tắt đồng bộ nguồn
+              </button>
+            }
+          }
           <h3>Mission dùng tài liệu</h3>
           <button type="button" (click)="loadAssignments()" [disabled]="busy()">
             {{

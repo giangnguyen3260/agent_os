@@ -5,6 +5,7 @@ import com.agentos.common.api.ApiResponse;
 import com.agentos.knowledge.application.KnowledgeDocuments;
 import com.agentos.knowledge.application.KnowledgeGithubTree;
 import com.agentos.knowledge.application.KnowledgeMissionAssignments;
+import com.agentos.knowledge.application.KnowledgeSourceSync;
 import com.agentos.knowledge.application.KnowledgeUrlImport;
 import java.util.List;
 import java.util.UUID;
@@ -36,17 +37,46 @@ public class KnowledgeController {
   private final KnowledgeDocuments documents;
   private final KnowledgeUrlImport urlImport;
   private final KnowledgeGithubTree githubTree;
+  private final KnowledgeSourceSync sync;
   private final KnowledgeMissionAssignments assignments;
 
   public KnowledgeController(
       KnowledgeDocuments documents,
       KnowledgeMissionAssignments assignments,
       KnowledgeUrlImport urlImport,
-      KnowledgeGithubTree githubTree) {
+      KnowledgeGithubTree githubTree,
+      KnowledgeSourceSync sync) {
     this.documents = documents;
     this.assignments = assignments;
     this.urlImport = urlImport;
     this.githubTree = githubTree;
+    this.sync = sync;
+  }
+
+  @GetMapping("/{id}/source-sync")
+  public ResponseEntity<ApiResponse<KnowledgeSourceSync.Settings>> sourceSync(
+      @PathVariable UUID org, @PathVariable UUID id, @AuthenticationPrincipal HumanIdentity actor) {
+    return view(sync.get(org, id, actor));
+  }
+
+  @PutMapping("/{id}/source-sync")
+  public ResponseEntity<ApiResponse<KnowledgeSourceSync.Settings>> setSourceSync(
+      @PathVariable UUID org,
+      @PathVariable UUID id,
+      @AuthenticationPrincipal HumanIdentity actor,
+      @RequestParam int expectedRevision,
+      @RequestBody ImportRequest input) {
+    if (input.url() == null) throw new IllegalArgumentException("Source URL is required");
+    return view(sync.configure(org, id, actor, expectedRevision, input.url()));
+  }
+
+  @DeleteMapping("/{id}/source-sync")
+  public ResponseEntity<ApiResponse<KnowledgeSourceSync.Settings>> removeSourceSync(
+      @PathVariable UUID org,
+      @PathVariable UUID id,
+      @AuthenticationPrincipal HumanIdentity actor,
+      @RequestParam int expectedRevision) {
+    return view(sync.configure(org, id, actor, expectedRevision, null));
   }
 
   @GetMapping("/repository-tree")

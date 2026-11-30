@@ -101,10 +101,7 @@ public class KnowledgeUrlImport {
 
   public KnowledgeDocuments.Input preview(UUID org, HumanIdentity actor, String requestedUrl) {
     OrganizationAdminAccess.require(jdbc, org, actor, false);
-    if (allowed.isEmpty()) throw new Disabled();
-    URI uri = sourceUri(requestedUrl);
-    if (!allowed.contains(uri))
-      throw new IllegalArgumentException("URL is not configured for import");
+    URI uri = approvedUri(requestedUrl);
     Source source = fetch.apply(uri);
     // A remote fetch can take several seconds: confirm current access before returning its body.
     OrganizationAdminAccess.require(jdbc, org, actor, false);
@@ -128,6 +125,14 @@ public class KnowledgeUrlImport {
         title.substring(0, Math.min(title.length(), 200)),
         markdown ? KnowledgeDocuments.Format.MARKDOWN : KnowledgeDocuments.Format.TEXT,
         content);
+  }
+
+  URI approvedUri(String requestedUrl) {
+    if (allowed.isEmpty()) throw new Disabled();
+    URI uri = sourceUri(requestedUrl);
+    if (!allowed.contains(uri))
+      throw new IllegalArgumentException("URL is not configured for import");
+    return uri;
   }
 
   private static URI sourceUri(String value) {
