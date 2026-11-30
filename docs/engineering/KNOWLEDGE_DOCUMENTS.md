@@ -48,4 +48,4 @@ The worker checks up to four due documents per sweep (default delay 60 seconds),
 
 ## Search document content
 
-Enable **Tìm cả trong nội dung** to look for a literal substring in either the title or body of the current revision. The active or archived view determines which documents are eligible. The list keeps the selected search scope for subsequent pages, and returns only document summaries. Historic revisions remain available through document history.
+Enable **Tìm cả trong nội dung** to look for a literal substring in either the title or body of the current revision. The active or archived view determines which documents are eligible. The list keeps the selected search scope for subsequent pages, and returns only document summaries. From document history, an administrator can load an older revision into the editor of an active document. Saving uses the current document revision as its concurrency check and appends a new revision with the reviewed draft. Existing history is preserved.
