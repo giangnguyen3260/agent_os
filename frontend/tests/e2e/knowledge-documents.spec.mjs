@@ -130,7 +130,10 @@ async function mock(page) {
         url.pathname.endsWith('/versions') ? state.versions : current,
       );
     expect(request.headers()['x-csrf-token']).toBe('fixture');
-    const body = method === 'DELETE' ? null : request.postDataJSON();
+    const body =
+      method === 'DELETE' || url.pathname.endsWith('/restore')
+        ? null
+        : request.postDataJSON();
     state.writes.push({
       method,
       body,
@@ -452,4 +455,38 @@ test('an older knowledge revision can be reviewed and saved as a new revision', 
     expectedRevision: 2,
   });
   expect(state.versions.map(version => version.revision)).toEqual([3, 2, 1]);
+});
+
+test('an archived document requires confirmation before returning to the active list', async ({
+  page,
+}) => {
+  const state = await mock(page);
+  state.current = {
+    id,
+    archived: true,
+    version: {
+      title: 'Tài liệu cũ',
+      content: 'Bản gốc',
+      format: 'TEXT',
+      revision: 2,
+    },
+  };
+  await page.goto(path);
+  await page.getByRole('button', {name: 'Xem tài liệu đã lưu trữ'}).click();
+  const file = page.getByRole('button', {name: /Tài liệu cũ/});
+  await file.click();
+  const restore = page.getByRole('button', {
+    name: 'Đưa tài liệu trở lại',
+    exact: true,
+  });
+  await expect(restore).toBeDisabled();
+  await page.getByLabel(/Xác nhận đưa tài liệu trở lại/).check();
+  await restore.click();
+  await expect(
+    page.getByText('Đã đưa tài liệu trở lại danh sách đang dùng.'),
+  ).toBeVisible();
+  await expect(file).toHaveCount(0);
+  expect(state.writes).toEqual([{method: 'POST', body: null, revision: '2'}]);
+  await page.getByRole('button', {name: 'Xem tài liệu đang dùng'}).click();
+  await expect(file).toContainText('Phiên bản 3');
 });

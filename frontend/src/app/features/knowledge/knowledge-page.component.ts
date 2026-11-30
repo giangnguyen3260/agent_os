@@ -593,7 +593,12 @@ export class KnowledgePageComponent {
     );
   }
 
-  private mutate(method: 'POST' | 'PATCH' | 'DELETE') {
+  unarchive() {
+    if (this.selected()?.archived && this.confirmed() && !this.uncertain())
+      void this.mutate('POST', true);
+  }
+
+  private mutate(method: 'POST' | 'PATCH' | 'DELETE', restoring = false) {
     const document = this.selected();
     const draft = this.draft();
     return this.run(async (base, active) => {
@@ -603,16 +608,19 @@ export class KnowledgePageComponent {
       try {
         const {data} = await this.request<Document>(
           method,
-          document ? `${base}/${document.id}` : base,
+          document
+            ? `${base}/${document.id}${restoring ? '/restore' : ''}`
+            : base,
           {
             headers,
             body:
               method === 'PATCH'
                 ? {...draft, expectedRevision}
-                : method === 'POST'
+                : method === 'POST' && !restoring
                   ? draft
                   : undefined,
-            params: method === 'DELETE' ? {expectedRevision} : undefined,
+            params:
+              method === 'DELETE' || restoring ? {expectedRevision} : undefined,
           },
         );
         if (!active()) return;
@@ -621,7 +629,8 @@ export class KnowledgePageComponent {
           items.flatMap(item =>
             item.id !== data.id
               ? [item]
-              : data.archived || !this.matchesAppliedSearch(data.version)
+              : data.archived !== this.archived() ||
+                  !this.matchesAppliedSearch(data.version)
                 ? []
                 : [
                     {
@@ -634,9 +643,11 @@ export class KnowledgePageComponent {
           ),
         );
         this.notice.set(
-          method === 'DELETE'
-            ? 'Đã lưu trữ tài liệu.'
-            : 'Đã lưu tài liệu. Tải lại danh sách để cập nhật kết quả tìm kiếm.',
+          restoring
+            ? 'Đã đưa tài liệu trở lại danh sách đang dùng.'
+            : method === 'DELETE'
+              ? 'Đã lưu trữ tài liệu.'
+              : 'Đã lưu tài liệu. Tải lại danh sách để cập nhật kết quả tìm kiếm.',
         );
       } catch (error) {
         if (!active()) return;
