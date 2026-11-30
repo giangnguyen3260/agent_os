@@ -151,9 +151,10 @@ public class KnowledgeController {
       @PathVariable UUID org,
       @AuthenticationPrincipal HumanIdentity actor,
       @RequestParam(required = false) String query,
+      @RequestParam(defaultValue = "false") boolean includeContent,
       @RequestParam(defaultValue = "false") boolean archived,
       @RequestParam(required = false) UUID after) {
-    return view(documents.list(org, actor, query, archived, after));
+    return view(documents.list(org, actor, query, includeContent, archived, after));
   }
 
   @GetMapping("/{id}")

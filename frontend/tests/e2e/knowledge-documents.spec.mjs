@@ -17,6 +17,7 @@ async function mock(page) {
     denied: false,
     stale: false,
     links: [],
+    searchRequests: [],
     assignmentWrites: [],
   };
   await page.route('**/api/v1/**', async route => {
@@ -105,12 +106,22 @@ async function mock(page) {
     }
     const current = state.current;
     if (method === 'GET' && url.pathname === base) {
+      const query = (url.searchParams.get('query') ?? '').toLowerCase();
+      const includeContent = url.searchParams.get('includeContent') === 'true';
+      const after = url.searchParams.get('after');
+      state.searchRequests.push({query, includeContent, after});
       if (
         !current ||
         current.archived !== (url.searchParams.get('archived') === 'true') ||
-        !current.version.title.includes(url.searchParams.get('query') ?? '')
+        !(
+          current.version.title.toLowerCase().includes(query) ||
+          (includeContent &&
+            current.version.content.toLowerCase().includes(query))
+        )
       )
         return reply([]);
+      if (state.searchPage && query)
+        return reply(after ? [] : state.searchPage);
       const {title, format, revision} = current.version;
       return reply([{id, title, format, revision}]);
     }
@@ -179,7 +190,7 @@ test('knowledge documents can import, revise, search and archive literal Markdow
     page.getByText('<b>Nội dung gốc</b>', {exact: false}),
   ).toBeVisible();
 
-  await page.getByLabel('Tìm theo tiêu đề').fill('Cẩm nang');
+  await page.getByLabel('Từ khóa tìm tài liệu').fill('Cẩm nang');
   await page.getByRole('button', {name: 'Tìm / tải lại'}).click();
   await expect(
     page.getByRole('button', {name: /Cẩm nang.*MARKDOWN/}),
@@ -346,4 +357,50 @@ test('saved knowledge can enable and disable source synchronization', async ({
   await expect(
     page.getByText('Tài liệu chưa liên kết nguồn đồng bộ.'),
   ).toBeVisible();
+});
+
+test('content search scopes the results and keeps the applied query on the next page', async ({
+  page,
+}) => {
+  const state = await mock(page);
+  state.current = {
+    id,
+    archived: false,
+    version: {
+      title: 'Hướng dẫn vận hành',
+      content: 'Mã đối soát KT-2026',
+      format: 'TEXT',
+      revision: 1,
+    },
+  };
+  await page.goto(path);
+  const query = page.getByLabel('Từ khóa tìm tài liệu');
+  const includeContent = page.getByLabel('Tìm cả trong nội dung');
+  const search = page.getByRole('button', {name: 'Tìm / tải lại'});
+  const result = page.getByRole('button', {name: /Hướng dẫn vận hành/});
+  await expect(result).toBeVisible();
+  await query.fill('kt-2026');
+  await search.click();
+  await expect(result).toHaveCount(0);
+
+  state.searchPage = Array.from({length: 50}, (_, i) => ({
+    id: `75000000-0000-4000-8000-${String(i + 3).padStart(12, '0')}`,
+    title: i === 0 ? state.current.version.title : `Tài liệu ${i}`,
+    revision: 1,
+    format: 'TEXT',
+  }));
+  await includeContent.check();
+  await search.click();
+  await expect(result).toBeVisible();
+  await query.fill('unsubmitted');
+  await includeContent.uncheck();
+  await page.getByRole('button', {name: 'Xem thêm tài liệu'}).click();
+  await expect(
+    page.getByRole('button', {name: 'Xem thêm tài liệu'}),
+  ).toHaveCount(0);
+  expect(state.searchRequests.at(-1)).toEqual({
+    query: 'kt-2026',
+    includeContent: true,
+    after: state.searchPage.at(-1).id,
+  });
 });

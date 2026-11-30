@@ -17,7 +17,7 @@
       <h2 id="document-list">Tài liệu</h2>
       <form (ngSubmit)="load()">
         <label>
-          Tìm theo tiêu đề
+          Từ khóa tìm tài liệu
           <input
             name="search"
             [ngModel]="search()"
@@ -25,6 +25,16 @@
             maxlength="200"
             [disabled]="busy()"
           />
+        </label>
+        <label class="checkbox">
+          <input
+            type="checkbox"
+            name="includeContent"
+            [ngModel]="includeContent()"
+            (ngModelChange)="includeContent.set($event)"
+            [disabled]="busy()"
+          />
+          Tìm cả trong nội dung
         </label>
         <div class="actions">
           <button type="submit" [disabled]="busy()">Tìm / tải lại</button>

@@ -75,6 +75,7 @@ export class KnowledgePageComponent {
   readonly error = signal('');
   readonly notice = signal('');
   readonly search = signal('');
+  readonly includeContent = signal(false);
   readonly archived = signal(false);
   readonly documents = signal<Summary[]>([]);
   readonly cursor = signal<string | null>(null);
@@ -97,6 +98,7 @@ export class KnowledgePageComponent {
   readonly assignmentMission = signal('');
   readonly validId = uuid;
   private searchApplied = '';
+  private includeContentApplied = false;
   private generation = 0;
 
   constructor() {
@@ -118,6 +120,8 @@ export class KnowledgePageComponent {
     this.notice.set('');
     this.search.set('');
     this.searchApplied = '';
+    this.includeContent.set(false);
+    this.includeContentApplied = false;
     this.archived.set(false);
     this.documents.set([]);
     this.cursor.set(null);
@@ -223,13 +227,17 @@ export class KnowledgePageComponent {
   load(more = false, archived = this.archived()) {
     return this.run(async (base, active) => {
       const query = more ? this.searchApplied : this.search().trim();
+      const includeContent = more
+        ? this.includeContentApplied
+        : this.includeContent();
       const after = more ? this.cursor() : null;
       const {data} = await this.request<Summary[]>('GET', base, {
-        params: {archived, query, ...(after ? {after} : {})},
+        params: {archived, query, includeContent, ...(after ? {after} : {})},
       });
       if (!active()) return;
       this.archived.set(archived);
       this.searchApplied = query;
+      this.includeContentApplied = includeContent;
       this.documents.set(more ? [...this.documents(), ...data] : data);
       this.cursor.set(data.length === 50 ? data.at(-1)!.id : null);
       this.available.set(true);
@@ -557,6 +565,15 @@ export class KnowledgePageComponent {
     return {[csrf.headerName]: csrf.token};
   }
 
+  private matchesAppliedSearch(version: Version) {
+    const query = this.searchApplied.toLowerCase();
+    return (
+      version.title.toLowerCase().includes(query) ||
+      (this.includeContentApplied &&
+        version.content.toLowerCase().includes(query))
+    );
+  }
+
   private mutate(method: 'POST' | 'PATCH' | 'DELETE') {
     const document = this.selected();
     const draft = this.draft();
@@ -585,10 +602,7 @@ export class KnowledgePageComponent {
           items.flatMap(item =>
             item.id !== data.id
               ? [item]
-              : data.archived ||
-                  !data.version.title
-                    .toLowerCase()
-                    .includes(this.searchApplied.toLowerCase())
+              : data.archived || !this.matchesAppliedSearch(data.version)
                 ? []
                 : [
                     {
