@@ -97,6 +97,13 @@
             <button (click)="history()" [disabled]="busy()">
               Xem lịch sử phiên bản
             </button>
+            <button
+              type="button"
+              (click)="download(doc.version)"
+              [disabled]="busy()"
+            >
+              Tải phiên bản hiện hành
+            </button>
           </div>
         }
         @if (selected()?.archived) {
@@ -437,6 +444,13 @@
               <p>{{ version.format }} · {{ version.createdAt }}</p>
               <p>Cập nhật bởi {{ version.actorId }}</p>
               <p class="content">{{ version.content }}</p>
+              <button
+                type="button"
+                (click)="download(version)"
+                [disabled]="busy()"
+              >
+                Tải phiên bản {{ version.revision }}
+              </button>
               @if (selected(); as document) {
                 @if (
                   !document.archived &&

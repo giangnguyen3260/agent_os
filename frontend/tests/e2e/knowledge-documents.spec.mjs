@@ -1,4 +1,5 @@
 import {expect, test} from '@playwright/test';
+import {readFile} from 'node:fs/promises';
 
 const org = '77777777-7777-4777-8777-777777777777';
 const id = '75000000-0000-4000-8000-000000000003';
@@ -124,6 +125,16 @@ async function mock(page) {
         return reply(after ? [] : state.searchPage);
       const {title, format, revision} = current.version;
       return reply([{id, title, format, revision}]);
+    }
+    if (method === 'GET' && url.pathname.endsWith('/download')) {
+      const revision = Number(url.pathname.split('/').at(-2));
+      const version = state.versions.find(item => item.revision === revision);
+      return version
+        ? route.fulfill({
+            contentType: 'text/plain; charset=UTF-8',
+            body: version.content,
+          })
+        : route.fulfill({status: 404});
     }
     if (method === 'GET')
       return reply(
@@ -489,4 +500,47 @@ test('an archived document requires confirmation before returning to the active 
   expect(state.writes).toEqual([{method: 'POST', body: null, revision: '2'}]);
   await page.getByRole('button', {name: 'Xem tài liệu đang dùng'}).click();
   await expect(file).toContainText('Phiên bản 3');
+});
+
+test('knowledge downloads current and historical saved versions without persisting edits', async ({
+  page,
+}) => {
+  const state = await mock(page);
+  const old = {
+    title: 'Tài liệu tải xuống',
+    content: '# Bản gốc tiếng Việt\n',
+    format: 'MARKDOWN',
+    revision: 1,
+    actorId: org,
+    createdAt: '2026-11-29T00:00:00Z',
+  };
+  const latest = {
+    ...old,
+    revision: 2,
+    format: 'TEXT',
+    content: 'Nội dung đã lưu',
+  };
+  state.current = {id, archived: false, version: latest};
+  state.versions = [latest, old];
+  await page.goto(path);
+  await page.getByRole('button', {name: /Tài liệu tải xuống/}).click();
+  await page.getByLabel('Nội dung', {exact: true}).fill('Chỉnh sửa chưa lưu');
+  const currentDownload = page.waitForEvent('download');
+  await page.getByRole('button', {name: 'Tải phiên bản hiện hành'}).click();
+  const current = await currentDownload;
+  expect(current.suggestedFilename()).toBe(`knowledge-${id}-v2.txt`);
+  expect(await readFile(await current.path(), 'utf8')).toBe(latest.content);
+
+  await page.getByRole('button', {name: 'Xem lịch sử phiên bản'}).click();
+  await page
+    .getByText('Phiên bản 1 · Tài liệu tải xuống', {exact: true})
+    .click();
+  const historicalDownload = page.waitForEvent('download');
+  await page
+    .getByRole('button', {name: 'Tải phiên bản 1', exact: true})
+    .click();
+  const historical = await historicalDownload;
+  expect(historical.suggestedFilename()).toBe(`knowledge-${id}-v1.md`);
+  expect(await readFile(await historical.path(), 'utf8')).toBe(old.content);
+  expect(state.writes).toHaveLength(0);
 });

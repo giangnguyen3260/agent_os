@@ -9,6 +9,7 @@ The library belongs to one organization. It supports literal case-insensitive ti
 | GET collection | Optional `query`, `includeContent` (default false), `archived` (default false) and exclusive UUID `after`. Up to 50 summaries. |
 | GET `/{id}` | Current revision and archive status. |
 | GET `/{id}/versions` | Up to 10 revisions in descending order. Optional exclusive `before`. |
+| GET `/{id}/versions/{revision}/download` | Download the exact saved revision as a UTF-8 `.txt` or `.md` attachment. Available for both active and archived documents. |
 | POST collection | Create from `title`, `format` (`TEXT` or `MARKDOWN`) and `content`. |
 | PATCH `/{id}` | Replace title, format and content with an `expectedRevision`. |
 | DELETE `/{id}` | Archive with `expectedRevision` in the query string. History stays readable. |

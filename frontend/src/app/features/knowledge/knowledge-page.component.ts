@@ -256,6 +256,32 @@ export class KnowledgePageComponent {
     });
   }
 
+  download(version: Version) {
+    const document = this.selected();
+    if (!document) return;
+    return this.run(async (base, active) => {
+      const blob = await firstValueFrom(
+        this.http
+          .get(`${base}/${document.id}/versions/${version.revision}/download`, {
+            responseType: 'blob',
+          })
+          .pipe(timeout(15000), takeUntilDestroyed(this.destroy)),
+      );
+      if (!active()) return;
+      const url = URL.createObjectURL(blob);
+      const link = window.document.createElement('a');
+      const extension = version.format === 'MARKDOWN' ? 'md' : 'txt';
+      link.href = url;
+      link.download = `knowledge-${document.id}-v${version.revision}.${extension}`;
+      try {
+        link.click();
+      } finally {
+        // Give the browser time to consume the attachment, including on WebKit.
+        window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+      }
+    });
+  }
+
   history(more = false) {
     const document = this.selected();
     if (!document) return;
