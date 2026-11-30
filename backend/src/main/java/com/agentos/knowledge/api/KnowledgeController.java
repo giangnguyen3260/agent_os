@@ -206,6 +206,15 @@ public class KnowledgeController {
     return view(documents.archive(org, actor, id, expectedRevision));
   }
 
+  @PostMapping("/{id}/restore")
+  public ResponseEntity<ApiResponse<KnowledgeDocuments.Document>> unarchive(
+      @PathVariable UUID org,
+      @PathVariable UUID id,
+      @AuthenticationPrincipal HumanIdentity actor,
+      @RequestParam int expectedRevision) {
+    return view(documents.unarchive(org, actor, id, expectedRevision));
+  }
+
   @ExceptionHandler(KnowledgeDocuments.Conflict.class)
   ResponseEntity<Void> conflict() {
     return ResponseEntity.status(HttpStatus.CONFLICT).header("Cache-Control", "no-store").build();

@@ -102,6 +102,25 @@
         @if (selected()?.archived) {
           <h3>{{ draft().title }}</h3>
           <p class="content">{{ draft().content }}</p>
+          <div class="actions">
+            <label class="checkbox">
+              <input
+                type="checkbox"
+                [ngModel]="confirmed()"
+                (ngModelChange)="confirmed.set($event)"
+                [disabled]="busy() || uncertain()"
+              />
+              Xác nhận đưa tài liệu trở lại. Các Mission đang liên kết có thể
+              dùng lại tài liệu.
+            </label>
+            <button
+              type="button"
+              (click)="unarchive()"
+              [disabled]="busy() || uncertain() || !confirmed()"
+            >
+              Đưa tài liệu trở lại
+            </button>
+          </div>
         } @else {
           <form (ngSubmit)="save()">
             <label

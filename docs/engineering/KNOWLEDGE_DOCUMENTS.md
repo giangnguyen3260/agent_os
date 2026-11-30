@@ -13,7 +13,7 @@ The library belongs to one organization. It supports literal case-insensitive ti
 | PATCH `/{id}` | Replace title, format and content with an `expectedRevision`. |
 | DELETE `/{id}` | Archive with `expectedRevision` in the query string. History stays readable. |
 
-Mutating requests require CSRF. Stale revisions return HTTP 409. Archive is irreversible through this API and adds the final version to the existing history. Knowledge documents have their own storage and are outside the archived Memory cleanup policy. Binary files remain a separate deliverable.
+Mutating requests require CSRF. Stale revisions return HTTP 409. Archiving appends a revision to the existing history. Knowledge documents have their own storage and are outside the archived Memory cleanup policy. Binary files remain a separate deliverable.
 
 ## Mission references in OpenAI execution
 
@@ -49,3 +49,7 @@ The worker checks up to four due documents per sweep (default delay 60 seconds),
 ## Search document content
 
 Enable **Tìm cả trong nội dung** to look for a literal substring in either the title or body of the current revision. The active or archived view determines which documents are eligible. The list keeps the selected search scope for subsequent pages, and returns only document summaries. From document history, an administrator can load an older revision into the editor of an active document. Saving uses the current document revision as its concurrency check and appends a new revision with the reviewed draft. Existing history is preserved.
+
+## Restore an archived document
+
+An administrator can open a document from the archived list and confirm **Đưa tài liệu trở lại**. `POST /{id}/restore?expectedRevision={revision}` requires CSRF and an archived current revision. It appends a revision with the same content and returns the document to the active list. Existing Mission links become eligible again. Source synchronization stays paused until re-enabled against the new revision.

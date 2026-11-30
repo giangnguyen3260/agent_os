@@ -253,6 +253,31 @@ class MemoryIntegrationTest {
   }
 
   @Test
+  void restoringArchivedKnowledgeChecksRevisionAndAppendsHistory() throws Exception {
+    var f = fixture();
+    var input = new KnowledgeDocuments.Input("Guide", KnowledgeDocuments.Format.TEXT, "Original");
+    var document = knowledge.create(f.org(), f.actor(), input);
+    knowledge.archive(f.org(), f.actor(), document.id(), 1);
+    var auth = authentication(new UsernamePasswordAuthenticationToken(f.actor(), null, List.of()));
+    String path =
+        "/api/v1/organizations/" + f.org() + "/knowledge/documents/" + document.id() + "/restore";
+    mvc.perform(post(path).param("expectedRevision", "2").with(auth))
+        .andExpect(status().isForbidden());
+    mvc.perform(post(path).param("expectedRevision", "1").with(auth).with(csrf()))
+        .andExpect(status().isConflict());
+    mvc.perform(post(path).param("expectedRevision", "2").with(auth).with(csrf()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.archived").value(false))
+        .andExpect(jsonPath("$.data.version.revision").value(3))
+        .andExpect(jsonPath("$.data.version.content").value("Original"));
+    assertThatThrownBy(() -> knowledge.unarchive(f.org(), f.actor(), document.id(), 3))
+        .isInstanceOf(KnowledgeDocuments.Conflict.class);
+    assertThat(knowledge.history(f.org(), f.actor(), document.id(), null))
+        .extracting(KnowledgeDocuments.Version::revision)
+        .containsExactly(3, 2, 1);
+  }
+
+  @Test
   void contentSearchUsesOnlyCurrentAuthorizedVersionsAndReturnsSummaries() throws Exception {
     var f = fixture();
     var other = fixture();

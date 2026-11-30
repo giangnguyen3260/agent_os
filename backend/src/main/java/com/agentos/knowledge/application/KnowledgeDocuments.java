@@ -138,16 +138,26 @@ where d.organization_id=?
   public Document edit(UUID org, HumanIdentity actor, UUID id, int expected, Input input) {
     OrganizationAdminAccess.require(jdbc, org, actor, true);
     var data = validate(input);
-    advance(org, id, expected, false);
+    advance(org, id, expected, false, false);
     insertVersion(org, id, expected + 1, actor.id(), data);
     return current(org, id);
   }
 
   @Transactional
   public Document archive(UUID org, HumanIdentity actor, UUID id, int expected) {
+    return changeArchiveStatus(org, actor, id, expected, true);
+  }
+
+  @Transactional
+  public Document unarchive(UUID org, HumanIdentity actor, UUID id, int expected) {
+    return changeArchiveStatus(org, actor, id, expected, false);
+  }
+
+  private Document changeArchiveStatus(
+      UUID org, HumanIdentity actor, UUID id, int expected, boolean archived) {
     OrganizationAdminAccess.require(jdbc, org, actor, true);
     var prior = current(org, id).version();
-    advance(org, id, expected, true);
+    advance(org, id, expected, !archived, archived);
     insertVersion(
         org,
         id,
@@ -157,16 +167,17 @@ where d.organization_id=?
     return current(org, id);
   }
 
-  private void advance(UUID org, UUID id, int expected, boolean archive) {
+  private void advance(UUID org, UUID id, int expected, boolean wasArchived, boolean archive) {
     if (expected < 1 || expected == Integer.MAX_VALUE)
       throw new IllegalArgumentException("Invalid revision");
     if (jdbc.update(
             "update knowledge_documents set revision=revision+1,archived=?"
-                + " where organization_id=? and id=? and revision=? and not archived",
+                + " where organization_id=? and id=? and revision=? and archived=?",
             archive,
             org,
             id,
-            expected)
+            expected,
+            wasArchived)
         != 1) throw new Conflict();
   }
 
