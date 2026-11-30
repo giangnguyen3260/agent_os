@@ -418,6 +418,20 @@
               <p>{{ version.format }} · {{ version.createdAt }}</p>
               <p>Cập nhật bởi {{ version.actorId }}</p>
               <p class="content">{{ version.content }}</p>
+              @if (selected(); as document) {
+                @if (
+                  !document.archived &&
+                  version.revision < document.version.revision
+                ) {
+                  <button
+                    type="button"
+                    (click)="stageVersion(version)"
+                    [disabled]="busy() || uncertain()"
+                  >
+                    Dùng phiên bản {{ version.revision }} làm bản nháp
+                  </button>
+                }
+              }
             </details>
           }
           @if (historyCursor() !== null) {

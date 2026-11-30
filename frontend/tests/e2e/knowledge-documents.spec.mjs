@@ -404,3 +404,52 @@ test('content search scopes the results and keeps the applied query on the next 
     after: state.searchPage.at(-1).id,
   });
 });
+
+test('an older knowledge revision can be reviewed and saved as a new revision', async ({
+  page,
+}) => {
+  const state = await mock(page);
+  const old = {
+    title: 'Hướng dẫn trước đây',
+    content: '# Bản gốc',
+    format: 'MARKDOWN',
+    revision: 1,
+    actorId: org,
+    createdAt: '2026-11-29T00:00:00Z',
+  };
+  const current = {
+    ...old,
+    title: 'Hướng dẫn hiện tại',
+    content: 'Nội dung hiện tại',
+    format: 'TEXT',
+    revision: 2,
+  };
+  state.current = {id, archived: false, version: current};
+  state.versions = [current, old];
+  await page.goto(path);
+  await page.getByRole('button', {name: /Hướng dẫn hiện tại/}).click();
+  await page.getByRole('button', {name: 'Xem lịch sử phiên bản'}).click();
+  await page
+    .getByText('Phiên bản 1 · Hướng dẫn trước đây', {exact: true})
+    .click();
+  await page
+    .getByRole('button', {name: 'Dùng phiên bản 1 làm bản nháp'})
+    .click();
+  await expect(page.getByLabel('Tiêu đề', {exact: true})).toHaveValue(
+    old.title,
+  );
+  await expect(page.getByLabel('Định dạng')).toHaveValue('MARKDOWN');
+  await expect(page.getByLabel('Nội dung', {exact: true})).toHaveValue(
+    old.content,
+  );
+  expect(state.writes).toHaveLength(0);
+  await page.getByRole('button', {name: 'Lưu phiên bản mới'}).click();
+  await expect(page.getByText('Phiên bản 3', {exact: true})).toBeVisible();
+  expect(state.writes[0].body).toEqual({
+    title: old.title,
+    format: old.format,
+    content: old.content,
+    expectedRevision: 2,
+  });
+  expect(state.versions.map(version => version.revision)).toEqual([3, 2, 1]);
+});

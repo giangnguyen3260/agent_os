@@ -565,6 +565,25 @@ export class KnowledgePageComponent {
     return {[csrf.headerName]: csrf.token};
   }
 
+  stageVersion(version: Version) {
+    const document = this.selected();
+    if (
+      this.busy() ||
+      this.uncertain() ||
+      !document ||
+      document.archived ||
+      version.revision >= document.version.revision
+    )
+      return;
+    const {title, format, content} = version;
+    this.draft.set({title, format, content});
+    this.confirmed.set(false);
+    this.error.set('');
+    this.notice.set(
+      `Đã nạp phiên bản ${version.revision} vào bản nháp. Chọn Lưu phiên bản mới để áp dụng.`,
+    );
+  }
+
   private matchesAppliedSearch(version: Version) {
     const query = this.searchApplied.toLowerCase();
     return (
