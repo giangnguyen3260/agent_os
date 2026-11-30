@@ -54,6 +54,18 @@ async function mock(page) {
           : [];
       return reply(state.links);
     }
+    if (url.pathname === `${base}/repository-tree`) {
+      expect(method).toBe('GET');
+      expect(url.searchParams.get('repository')).toBe('example/manual');
+      expect(url.searchParams.get('commit')).toBe(commit);
+      return reply({
+        limited: true,
+        files: [
+          {path: 'docs/Guide.md', url: githubFile},
+          {path: 'README.md', url: null},
+        ],
+      });
+    }
     if (url.pathname === `${base}/repository-files`) {
       expect(method).toBe('GET');
       return reply([
@@ -283,7 +295,12 @@ test('repository catalog filters pinned files and imports the selected draft', a
   await expect(page.getByText('Không tìm thấy tệp phù hợp.')).toBeVisible();
   await query.fill('docs/guide');
   await page.getByLabel('Tệp GitHub', {exact: true}).selectOption(githubFile);
-  await page.getByRole('button', {name: 'Nạp tệp GitHub'}).click();
+  await page.getByRole('button', {name: 'Đọc cây tệp từ GitHub'}).click();
+  await expect(page.getByText('README.md · Chưa được phép nhập')).toBeVisible();
+  await expect(
+    page.getByText('Danh sách này chỉ hiển thị một phần cây tệp.'),
+  ).toBeVisible();
+  await page.getByRole('button', {name: 'Nạp docs/Guide.md'}).click();
   await expect(page.getByLabel('Nội dung', {exact: true})).toHaveValue(
     '# Reviewed snapshot',
   );

@@ -51,7 +51,7 @@ public class KnowledgeUrlImport {
       JdbcTemplate jdbc,
       @Value("${agentos.knowledge.import.allowed-urls:}") String configured,
       @Value("${agentos.knowledge.import.repository-files:}") String visible) {
-    this(jdbc, configured, visible, transport());
+    this(jdbc, configured, visible, transport(DEADLINE, TYPES, MAX_BYTES));
   }
 
   KnowledgeUrlImport(
@@ -151,17 +151,21 @@ public class KnowledgeUrlImport {
     return uri;
   }
 
-  private static Function<URI, Source> transport() {
+  boolean isAllowed(URI uri) {
+    return allowed.contains(uri);
+  }
+
+  static Function<URI, Source> transport(Duration deadline, Set<String> types, int maxBytes) {
     HttpClient http =
         HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NEVER)
-            .connectTimeout(DEADLINE)
+            .connectTimeout(deadline)
             .build();
     return uri -> {
       var request =
           HttpRequest.newBuilder(uri)
-              .timeout(DEADLINE)
-              .header("Accept", "text/plain, text/markdown, text/x-markdown")
+              .timeout(deadline)
+              .header("Accept", String.join(", ", types))
               .header("Accept-Encoding", "identity")
               .GET()
               .build();
@@ -173,13 +177,13 @@ public class KnowledgeUrlImport {
                 String encoding = info.headers().firstValue("Content-Encoding").orElse("identity");
                 if (info.statusCode() != 200
                     || !encoding.equalsIgnoreCase("identity")
-                    || !TYPES.contains(type.split(";", 2)[0].strip().toLowerCase(Locale.ROOT))
-                    || info.headers().firstValueAsLong("Content-Length").orElse(0) > MAX_BYTES)
+                    || !types.contains(type.split(";", 2)[0].strip().toLowerCase(Locale.ROOT))
+                    || info.headers().firstValueAsLong("Content-Length").orElse(0) > maxBytes)
                   throw new Unavailable();
-                return new BoundedBody();
+                return new BoundedBody(maxBytes);
               });
       try {
-        var response = pending.get(DEADLINE.toMillis(), TimeUnit.MILLISECONDS);
+        var response = pending.get(deadline.toMillis(), TimeUnit.MILLISECONDS);
         return new Source(
             response.headers().firstValue("Content-Type").orElse(""), response.body());
       } catch (InterruptedException interrupted) {
@@ -198,6 +202,11 @@ public class KnowledgeUrlImport {
         HttpResponse.BodySubscribers.ofByteArray();
     private Flow.Subscription subscription;
     private long received;
+    private final int maxBytes;
+
+    BoundedBody(int maxBytes) {
+      this.maxBytes = maxBytes;
+    }
 
     @Override
     public java.util.concurrent.CompletionStage<byte[]> getBody() {
@@ -213,7 +222,7 @@ public class KnowledgeUrlImport {
     @Override
     public void onNext(List<ByteBuffer> buffers) {
       for (var buffer : buffers) received += buffer.remaining();
-      if (received <= MAX_BYTES) {
+      if (received <= maxBytes) {
         delegate.onNext(buffers);
       } else {
         subscription.cancel();

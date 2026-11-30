@@ -124,9 +124,65 @@ class KnowledgeUrlImportTest {
   }
 
   @Test
+  void liveTreeUsesConfiguredCommitAndEnumeratesOnlyEligibleFiles() {
+    String commit = "a".repeat(40);
+    String tree = "b".repeat(40);
+    String root = "https://raw.githubusercontent.com/example/manual/" + commit + "/";
+    String approved = root + "docs/Guide.md";
+    var imports =
+        new KnowledgeUrlImport(
+            jdbc,
+            approved,
+            approved,
+            uri -> {
+              throw new AssertionError("Tree browse must not fetch file contents");
+            });
+    var paths = new java.util.ArrayList<URI>();
+    var service =
+        new KnowledgeGithubTree(
+            imports,
+            uri -> {
+              paths.add(uri);
+              String json =
+                  paths.size() == 1
+                      ? """
+                        {"sha":"%s","tree":{"sha":"%s","url":"https://example.test/ignored"}}
+                        """
+                          .formatted(commit, tree)
+                      : """
+                        {"sha":"%s","truncated":true,"tree":[
+                          {"path":"docs/Guide.md","size":12,"mode":"100644","type":"blob"},
+                          {"path":"README.md","size":12,"mode":"100644","type":"blob"},
+                          {"path":"linked.md","size":12,"mode":"120000","type":"blob"},
+                          {"path":"large.md","size":96004,"mode":"100644","type":"blob"},
+                          {"path":"../wrong.md","size":12,"mode":"100644","type":"blob"},
+                          {"path":"tool.jar","size":12,"mode":"100755","type":"blob"}
+                        ]}
+                        """
+                          .formatted(tree);
+              return new KnowledgeUrlImport.Source(
+                  "application/json", json.getBytes(StandardCharsets.UTF_8));
+            });
+    assertThatThrownBy(() -> service.browse(org, admin, "example/other", commit))
+        .isInstanceOf(KnowledgeDocuments.Missing.class);
+    assertThat(paths).isEmpty();
+    var result = service.browse(org, admin, "example/manual", commit);
+    assertThat(result.limited()).isTrue();
+    assertThat(result.files())
+        .containsExactly(
+            new KnowledgeGithubTree.File("docs/Guide.md", approved),
+            new KnowledgeGithubTree.File("README.md", null));
+    assertThat(paths)
+        .containsExactly(
+            URI.create("https://api.github.com/repos/example/manual/git/commits/" + commit),
+            URI.create(
+                "https://api.github.com/repos/example/manual/git/trees/" + tree + "?recursive=1"));
+  }
+
+  @Test
   void streamingBodyCancelsWhenLengthExceedsLimit() {
     var cancelled = new AtomicBoolean();
-    var subscriber = new KnowledgeUrlImport.BoundedBody();
+    var subscriber = new KnowledgeUrlImport.BoundedBody(KnowledgeUrlImport.MAX_BYTES);
     subscriber.onSubscribe(
         new Flow.Subscription() {
           @Override

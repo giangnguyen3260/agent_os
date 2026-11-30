@@ -151,7 +151,7 @@
                     [disabled]="busy()"
                     [ngModel]="repositorySearch()"
                     (ngModelChange)="
-                      repositorySearch.set($event); repositoryUrl.set('')
+                      repositorySearch.set($event); selectRepositoryFile('')
                     "
                   />
                 </label>
@@ -164,7 +164,7 @@
                       [disabled]="busy()"
                       style="min-width: 0; width: 100%"
                       [ngModel]="repositoryUrl()"
-                      (ngModelChange)="repositoryUrl.set($event)"
+                      (ngModelChange)="selectRepositoryFile($event)"
                     >
                       <option value="">Chọn tệp</option>
                       @for (file of matches; track file.url) {
@@ -181,6 +181,37 @@
                     >
                       Nạp tệp GitHub
                     </button>
+                    <button
+                      type="button"
+                      (click)="browseRepositoryTree()"
+                      [disabled]="busy() || !repositoryUrl()"
+                    >
+                      Đọc cây tệp từ GitHub
+                    </button>
+                    @if (repositoryTree(); as tree) {
+                      @if (tree.limited) {
+                        <p>Danh sách này chỉ hiển thị một phần cây tệp.</p>
+                      }
+                      <ul class="entries">
+                        @for (file of tree.files; track file.path) {
+                          <li class="content">
+                            @if (file.url; as url) {
+                              <button
+                                type="button"
+                                (click)="importUrl(url)"
+                                [disabled]="busy()"
+                              >
+                                Nạp {{ file.path }}
+                              </button>
+                            } @else {
+                              {{ file.path }} · Chưa được phép nhập
+                            }
+                          </li>
+                        } @empty {
+                          <li>Không có tệp văn bản phù hợp.</li>
+                        }
+                      </ul>
+                    }
                   } @else {
                     <p>Không tìm thấy tệp phù hợp.</p>
                   }
