@@ -65,11 +65,11 @@ export class SkillsPageComponent {
 
   constructor() {
     effect(() => {
-      this.org();
-      this.auth.user()?.id;
+      const org = this.org();
+      const account = this.auth.user()?.id;
       untracked(() => {
         this.clear();
-        void this.load();
+        if (org && account) void this.load();
       });
     });
   }
