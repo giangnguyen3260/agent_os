@@ -7,12 +7,14 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.agentos.auth.HumanIdentity;
 import com.agentos.knowledge.application.KnowledgeDocuments;
+import com.agentos.skill.application.Skills;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -38,6 +40,7 @@ import org.springframework.test.web.servlet.MockMvc;
     properties = {
       "agentos.memory.retention.cleanup-enabled=true",
       "agentos.knowledge.enabled=true",
+      "agentos.skills.enabled=true",
       "agentos.memory.retention.delay-ms=3600000"
     })
 class MemoryIntegrationTest {
@@ -47,6 +50,7 @@ class MemoryIntegrationTest {
   @Autowired MemoryRetentionService retention;
   @Autowired MemoryRetentionScheduler scheduler;
   @Autowired MockMvc mvc;
+  @Autowired Skills skills;
 
   record Fixture(UUID org, UUID team, HumanIdentity actor) {}
 
@@ -73,6 +77,40 @@ class MemoryIntegrationTest {
         id,
         org);
     return new Fixture(org, team, new HumanIdentity(id, email, "Admin"));
+  }
+
+  @Test
+  void skillsPinImmutableVersionsAndRejectStaleOrCrossWorkspaceAssignments() throws Exception {
+    var f = fixture();
+    var other = fixture();
+    UUID agent = UUID.randomUUID();
+    jdbc.update(
+        "insert into agents(id,organization_id,team_id,name,role,level,status,autonomy_level,created_at,updated_at)"
+            + " values(?,?,?,'Reviewer','QA','MID','ACTIVE','SUGGEST',current_timestamp,current_timestamp)",
+        agent,
+        f.org(),
+        f.team());
+    var skill = skills.create(f.org(), f.actor(), "Review", "Review v1");
+    String path = "/api/v1/organizations/" + f.org() + "/skills/agents/" + agent + "/" + skill.id();
+    var auth = authentication(new UsernamePasswordAuthenticationToken(f.actor(), null, List.of()));
+    String body = "{\"expectedRevision\":0,\"revision\":1}";
+    mvc.perform(put(path).with(auth).contentType("application/json").content(body))
+        .andExpect(status().isForbidden());
+    mvc.perform(put(path).with(auth).with(csrf()).contentType("application/json").content(body))
+        .andExpect(status().isNoContent());
+    skills.revise(f.org(), f.actor(), skill.id(), 1, "Review v2");
+    assertThat(skills.versions(f.org(), f.actor(), skill.id(), 3))
+        .extracting(Skills.Version::instructions)
+        .containsExactly("Review v2", "Review v1");
+    assertThat(skills.assignments(f.org(), f.actor(), agent))
+        .containsExactly(new Skills.Assignment(skill.id(), "Review", 1));
+    assertThatThrownBy(() -> skills.assign(f.org(), f.actor(), agent, skill.id(), 0, 2))
+        .isInstanceOf(Skills.Conflict.class);
+    assertThatThrownBy(() -> skills.assign(other.org(), other.actor(), agent, skill.id(), 0, 2))
+        .isInstanceOf(Skills.Missing.class);
+    skills.assign(f.org(), f.actor(), agent, skill.id(), 1, 2);
+    skills.assign(f.org(), f.actor(), agent, skill.id(), 2, null);
+    assertThat(skills.assignments(f.org(), f.actor(), agent)).isEmpty();
   }
 
   @Test
