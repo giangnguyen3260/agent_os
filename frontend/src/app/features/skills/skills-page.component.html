@@ -1,0 +1,133 @@
+<main [attr.aria-busy]="busy()">
+  <a [routerLink]="['/workspace', org(), 'dashboard']">Về tổng quan</a>
+  <h1>Danh mục Skill</h1>
+  @if (error()) {
+    <p role="alert" class="error">{{ error() }}</p>
+  }
+  @if (notice()) {
+    <p role="status">{{ notice() }}</p>
+  }
+  <button type="button" (click)="load()" [disabled]="busy()">
+    Tải lại danh mục
+  </button>
+  @if (catalog(); as skills) {
+    <section>
+      <h2>Skill của workspace</h2>
+      <button type="button" (click)="newSkill()" [disabled]="busy()">
+        Tạo Skill
+      </button>
+      <ul class="entries">
+        @for (skill of skills; track skill.id) {
+          <li>
+            <button type="button" [disabled]="busy()" (click)="open(skill)">
+              {{ skill.name }} · Phiên bản {{ skill.revision }}
+            </button>
+          </li>
+        } @empty {
+          <li>Chưa có Skill.</li>
+        }
+      </ul>
+      @if (skillCursor()) {
+        <button type="button" (click)="load(true)" [disabled]="busy()">
+          Xem thêm Skill
+        </button>
+      }
+    </section>
+    <section>
+      <h2>{{ selected()?.name ?? 'Skill mới' }}</h2>
+      <form (ngSubmit)="save()">
+        <fieldset [disabled]="busy()">
+          @if (selected(); as skill) {
+            <p>Phiên bản hiện hành {{ skill.revision }}</p>
+            <button type="button" (click)="open(skill)">Tải lại Skill</button>
+          } @else {
+            <label
+              >Tên Skill
+              <input name="name" [(ngModel)]="name" maxlength="120" required
+            /></label>
+          }
+          <label
+            >Hướng dẫn
+            <textarea
+              name="instructions"
+              [(ngModel)]="instructions"
+              maxlength="12000"
+              rows="8"
+              required
+            ></textarea>
+          </label>
+          <button
+            type="submit"
+            [disabled]="!instructions.trim() || (!selected() && !name.trim())"
+          >
+            {{ selected() ? 'Lưu phiên bản mới' : 'Lưu Skill' }}
+          </button>
+        </fieldset>
+      </form>
+      @if (selected(); as skill) {
+        <label
+          >Phiên bản để xem và gán
+          <select
+            [ngModel]="version()"
+            (ngModelChange)="version.set($event)"
+            [disabled]="busy()"
+          >
+            @for (entry of versions(); track entry.revision) {
+              <option [ngValue]="entry">{{ entry.revision }}</option>
+            }
+          </select>
+        </label>
+        @if (version(); as entry) {
+          <pre class="content">{{ entry.instructions }}</pre>
+        }
+        @if (versionCursor()) {
+          <button type="button" (click)="open(skill, true)" [disabled]="busy()">
+            Xem thêm phiên bản
+          </button>
+        }
+      }
+    </section>
+    <section>
+      <h2>Skill đã gán cho Agent</h2>
+      <a [routerLink]="['/workspace', org(), 'agents']">Mở danh sách Agent</a>
+      <form (ngSubmit)="loadAgent()">
+        <label
+          >ID Agent
+          <input
+            name="agent"
+            [ngModel]="agentId()"
+            (ngModelChange)="changeAgent($event)"
+            [disabled]="busy()"
+            required
+          />
+        </label>
+        <button type="submit" [disabled]="busy() || !agentId().trim()">
+          Xem Skill của Agent
+        </button>
+      </form>
+      @if (loadedAgent()) {
+        <ul>
+          @for (item of assignments(); track item.skillId) {
+            <li>{{ item.name }} · Phiên bản {{ item.revision }}</li>
+          } @empty {
+            <li>Agent chưa được gán Skill.</li>
+          }
+        </ul>
+        @if (selected() && version()) {
+          <button
+            type="button"
+            (click)="bind()"
+            [disabled]="busy() || assignedRevision() === version()?.revision"
+          >
+            Gán phiên bản {{ version()?.revision }}
+          </button>
+          @if (assignedRevision()) {
+            <button type="button" (click)="bind(true)" [disabled]="busy()">
+              Gỡ Skill đang chọn
+            </button>
+          }
+        }
+      }
+    </section>
+  }
+</main>

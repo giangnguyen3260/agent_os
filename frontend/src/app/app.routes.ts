@@ -30,6 +30,14 @@ import {approvalDetailNavigationGuard} from './features/approvals/approval-navig
 
 export const routes: Routes = [
   {
+    path: 'workspace/:id/skills',
+    canActivate: [authGuard],
+    loadComponent: () =>
+      import('./features/skills/skills-page.component').then(
+        m => m.SkillsPageComponent,
+      ),
+  },
+  {
     path: 'workspace/:id/knowledge',
     canActivate: [authGuard],
     loadComponent: () =>
