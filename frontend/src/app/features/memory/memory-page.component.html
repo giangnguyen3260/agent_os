@@ -1,0 +1,279 @@
+<main [attr.aria-busy]="busy()">
+  <a [routerLink]="['/workspace', organizationId()]">Về workspace</a>
+  <h1>Quản lý Memory</h1>
+  @if (busy()) {
+    <p role="status">Đang xử lý…</p>
+  }
+  @if (error()) {
+    <p class="error" role="alert">{{ error() }}</p>
+  }
+  @if (notice()) {
+    <p role="status">{{ notice() }}</p>
+  }
+  @if (!available()) {
+    <button (click)="list()" [disabled]="busy()">Kiểm tra lại</button>
+  } @else {
+    <section aria-labelledby="memory-retention">
+      <h2 id="memory-retention">Lưu giữ Memory</h2>
+      @if (policy(); as saved) {
+        <p>
+          {{
+            saved.archivedDays === null
+              ? 'Đang giữ bản ghi đã lưu trữ vô thời hạn.'
+              : 'Thời hạn hiện tại: ' +
+                saved.archivedDays +
+                ' ngày kể từ lúc lưu trữ.'
+          }}
+        </p>
+        @if (!saved.cleanupEnabled) {
+          <p>Máy chủ đang tắt tác vụ dọn dẹp tự động.</p>
+        }
+        <form (ngSubmit)="saveRetention()">
+          <label>
+            Số ngày giữ bản ghi đã lưu trữ
+            <input
+              type="number"
+              name="archivedDays"
+              min="1"
+              max="3650"
+              step="1"
+              [ngModel]="retentionDays()"
+              (ngModelChange)="changeRetentionDays($event)"
+              [disabled]="busy()"
+            />
+          </label>
+          <p>
+            Để trống để giữ vô thời hạn. Khi hết hạn, bản ghi đã lưu trữ và toàn
+            bộ lịch sử của nó sẽ bị xóa nếu tác vụ dọn dẹp đang bật.
+          </p>
+          @if (
+            retentionDays() !== null && retentionDays() !== saved.archivedDays
+          ) {
+            <label class="checkbox">
+              <input
+                type="checkbox"
+                name="confirmRetention"
+                [ngModel]="retentionConfirmed()"
+                (ngModelChange)="retentionConfirmed.set($event)"
+                [disabled]="busy()"
+              />
+              Tôi xác nhận xóa vĩnh viễn các bản ghi đã lưu trữ khi hết hạn.
+            </label>
+          }
+          <div class="actions">
+            <button type="submit" [disabled]="busy() || !canSaveRetention()">
+              Lưu chính sách
+            </button>
+            <button type="button" (click)="loadRetention()" [disabled]="busy()">
+              Tải lại chính sách
+            </button>
+          </div>
+        </form>
+      } @else {
+        <button (click)="loadRetention()" [disabled]="busy()">
+          Xem chính sách lưu giữ
+        </button>
+      }
+    </section>
+    <section aria-labelledby="memory-list">
+      <h2 id="memory-list">Bản ghi đang dùng</h2>
+      <div class="actions">
+        <label>
+          Lọc theo phạm vi
+          <select
+            [ngModel]="filter()"
+            (ngModelChange)="list(false, $event)"
+            [disabled]="busy()"
+          >
+            <option value="">Tất cả</option>
+            @for (scope of scopes; track scope) {
+              <option [value]="scope">{{ scopeLabels[scope] }}</option>
+            }
+          </select>
+        </label>
+        <button (click)="list()" [disabled]="busy()">Tải lại danh sách</button>
+      </div>
+      @if (entries().length) {
+        <ul class="entries">
+          @for (item of entries(); track item.id) {
+            <li>
+              <button (click)="open(item.id)" [disabled]="busy()">
+                <strong>{{ scopeLabels[item.scope] }}</strong>
+                <span
+                  >{{ item.content.slice(0, 96)
+                  }}{{ item.content.length > 96 ? '…' : '' }}</span
+                >
+                <small>{{ item.id }} · Phiên bản {{ item.revision }}</small>
+              </button>
+            </li>
+          }
+        </ul>
+      } @else if (!busy()) {
+        <p>Chưa có bản ghi đang dùng trong phạm vi này.</p>
+      }
+      @if (entryCursor()) {
+        <button (click)="list(true)" [disabled]="busy()">
+          Xem thêm bản ghi
+        </button>
+      }
+      <form class="actions" (ngSubmit)="open(lookupId().trim())">
+        <label>
+          ID bản ghi
+          <input
+            name="lookupId"
+            [ngModel]="lookupId()"
+            (ngModelChange)="lookupId.set($event)"
+            [disabled]="busy()"
+            maxlength="36"
+          />
+        </label>
+        <button
+          type="submit"
+          [disabled]="busy() || !validId(lookupId().trim())"
+        >
+          Mở theo ID
+        </button>
+      </form>
+    </section>
+
+    @if (entry(); as item) {
+      <section aria-labelledby="memory-detail">
+        <h2 id="memory-detail">Chi tiết bản ghi</h2>
+        <p>
+          {{ scopeLabels[item.scope] }} · Phiên bản {{ item.revision }}
+          @if (item.archived) {
+            · Đã lưu trữ
+          }
+        </p>
+        <dl>
+          <dt>ID bản ghi</dt>
+          <dd>{{ item.id }}</dd>
+          @for (field of scopeIds[item.scope]; track field) {
+            <dt>{{ idLabels[field] }}</dt>
+            <dd>{{ item[field] }}</dd>
+          }
+        </dl>
+        <div class="actions">
+          <button (click)="open(item.id)" [disabled]="busy()">
+            Tải lại bản ghi
+          </button>
+          <button (click)="history()" [disabled]="busy()">
+            Xem lịch sử phiên bản
+          </button>
+        </div>
+        @if (item.archived) {
+          <p class="content">{{ item.content }}</p>
+        } @else {
+          <form (ngSubmit)="edit()">
+            <label>
+              Nội dung hiện tại
+              <textarea
+                name="editContent"
+                rows="5"
+                [ngModel]="editContent()"
+                (ngModelChange)="editContent.set($event)"
+                [maxlength]="contentLimit"
+                [disabled]="busy()"
+              ></textarea>
+            </label>
+            <button
+              type="submit"
+              [disabled]="
+                busy() ||
+                needsRefresh() ||
+                !validContent(editContent()) ||
+                editContent() === item.content
+              "
+            >
+              Lưu phiên bản mới
+            </button>
+          </form>
+          <div class="actions">
+            <label class="checkbox">
+              <input
+                type="checkbox"
+                [ngModel]="archiveConfirmed()"
+                (ngModelChange)="archiveConfirmed.set($event)"
+                [disabled]="busy() || needsRefresh()"
+              />
+              Xác nhận lưu trữ bản ghi này
+            </label>
+            <button
+              (click)="archive()"
+              [disabled]="busy() || needsRefresh() || !archiveConfirmed()"
+            >
+              Lưu trữ
+            </button>
+          </div>
+        }
+        @if (historyLoaded()) {
+          <h3>Lịch sử phiên bản</h3>
+          @for (version of versions(); track version.revision) {
+            <details>
+              <summary>Phiên bản {{ version.revision }}</summary>
+              <p>Người cập nhật {{ version.actorId }}</p>
+              <p class="content">{{ version.content }}</p>
+            </details>
+          } @empty {
+            <p>Chưa có phiên bản.</p>
+          }
+          @if (versionCursor() !== null) {
+            <button (click)="history(true)" [disabled]="busy()">
+              Xem phiên bản cũ hơn
+            </button>
+          }
+        }
+      </section>
+    }
+
+    <section aria-labelledby="memory-create">
+      <h2 id="memory-create">Tạo bản ghi</h2>
+      <form (ngSubmit)="create()">
+        <label>
+          Phạm vi bản ghi mới
+          <select
+            name="createScope"
+            [ngModel]="createScope()"
+            (ngModelChange)="changeCreateScope($event)"
+            [disabled]="busy()"
+          >
+            @for (scope of scopes; track scope) {
+              <option [value]="scope">{{ scopeLabels[scope] }}</option>
+            }
+          </select>
+        </label>
+        @for (field of scopeIds[createScope()]; track field) {
+          <label>
+            ID {{ idLabels[field] }}
+            <input
+              [name]="field"
+              [ngModel]="createIds()[field] ?? ''"
+              (ngModelChange)="setCreateId(field, $event)"
+              [disabled]="busy()"
+              maxlength="36"
+              required
+            />
+          </label>
+        }
+        <label>
+          Nội dung bản ghi mới
+          <textarea
+            name="createContent"
+            rows="5"
+            [ngModel]="createContent()"
+            (ngModelChange)="createContent.set($event)"
+            [maxlength]="contentLimit"
+            [disabled]="busy()"
+            required
+          ></textarea>
+        </label>
+        <button
+          type="submit"
+          [disabled]="busy() || needsRefresh() || !canCreate()"
+        >
+          Tạo bản ghi
+        </button>
+      </form>
+    </section>
+  }
+</main>

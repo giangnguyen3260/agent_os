@@ -359,3 +359,83 @@ Initial migrations:
 | V005 | Model call, tool call |
 | V006 | Approval request, policy |
 | V007 | Memory, artifact, audit event |
+
+## Delivered V010 approval metadata subset
+
+The target `approval_requests` definition above describes the future complete workflow. V010 currently delivers only a metadata ledger: id, organization_id, team_id, optional mission_id/task_id/requested_by_agent_id, title, action_type, risk_level, status, created_at and updated_at. Status also supports NEEDS_INFORMATION and INVALIDATED from the approved UI flow. Same-scope composite references bind Team/Mission/Task; no payload, execution run, human decision fields, grants or enforcement is delivered. See [migration scope](backend/APPROVAL_METADATA_MIGRATION.md).
+
+## Delivered V011 decision-recording subset (draft PR20)
+
+V011 extends the V010 ledger without rewriting it or inserting production requests/grants.
+
+| Table | Delivered responsibility |
+|---|---|
+| approval_requests | Nullable requester_human_id; status is updated only by an accepted decision |
+| approval_action_heads | Current org/Team action revision, digest and active flag |
+| approval_snapshots | One canonical complete sealed snapshot per approval; version, head revision, expiry/invalidation |
+| approval_grants | Exact human/org/Team/action/risk authority with expiry/revocation |
+| approval_decisions | Unique decision per approval; immutable actor/name, reason, version/digest and time |
+| approval_receipts | Org/actor/key uniqueness, command fingerprint and original decision reference |
+
+Application checks enforce all cross-binding and current same-org requester membership. Global human FKs alone are not authorization. There are no snapshot/grant producer APIs, immutable-DB triggers or runtime/execution tables in this slice. Privileged direct SQL is outside API immutability. See [migration contract](backend/APPROVAL_DECISION_MIGRATION.md).
+
+## Delivered V012 information subset (draft PR21)
+
+| Storage | Responsibility |
+|---|---|
+| approval_requests.information_revision | Default0 for old requests; increases with each accepted question or answer |
+| approval_information_entries | Immutable-by-API plain-text question/answer/evidence, actor snapshot, time, sequential revision and answered question ID |
+| approval_information_receipts | Org/actor/key uniqueness across information operations; fingerprint, original scope and immutable transition result |
+
+Unique approval/revision and transactional org-first locks serialize ask, reply and approve/reject. Public service validates same-approval question binding and ordered alternating history; maximum20 rounds/40 entries. Shared Java/JS normalization precedes storage/fingerprinting, blank optional evidence becomes null. No production seed, attachment storage, action parameter rewrite or execution tables. Decision receipts retain the prior table and revision0 fingerprint compatibility. Tables provide API immutability, not malicious-DB-owner protection.
+
+
+## V013 approval grant management — verified bounded scope (PR23)
+
+V013 adds a unique `(organization_id, account_id, id)` key to existing approval_grants without rewriting legacy rows.
+
+| Table | Keys and relation | Purpose |
+| --- | --- | --- |
+| approval_grant_ledgers | PK organization/account; organization and global human FKs | Current recipient management revision; missing row reads as zero |
+| approval_grant_management_events | PK id; unique organization/account/revision; scoped composite grant FK | Restricted immutable-through-API ISSUE/REVOKE history with reason, actor snapshot and original timestamps |
+| approval_grant_management_receipts | PK organization/actor/idempotency key; scoped composite event FK | Canonical request fingerprint and durable historical replay |
+
+Membership removal does not cascade these records. Existing grants retain their original provenance limitations. API transactions write the safe generic audit without copying restricted reasons. No production seed or runtime execution table is introduced. See [accepted contract](docs/engineering/APPROVAL_GRANT_MANAGEMENT_CONTRACT.md).
+
+V013 and scoped management transactions were verified against native PostgreSQL on candidate838b1d9. See [final QC](docs/qc/APPROVAL_GRANT_MANAGEMENT_QC_REPORT.md); production rollout remains separate.
+
+
+## V014 member role management — verified development scope
+
+| Table | Keys and relation | Purpose |
+| --- | --- | --- |
+| member_role_ledgers | PK organization/account; global human and organization FKs | Bounded retained role revision; missing row reads0 without insertion |
+| member_role_events | PK id; unique org/account/revision and org/actor/id | Restricted immutable-through-API before/after role, actor snapshot, normalized reason and recorded time |
+| member_role_receipts | PK org/actor/key; composite org/actor/event FK | Canonical UTF-8 command fingerprint and durable historical result |
+
+No live membership FK/cascade or production seed. Supported future membership removal/rejoin writers must participate in the revision/incarnation protocol; privileged direct SQL bypass is outside ABA protection. A role change updates existing membership and commits ledger/event/receipt/safe audit atomically without changing grant tables, sessions or credentials. See [V014 runbook](backend/MEMBER_ROLE_MANAGEMENT_MIGRATION.md) and [contract](docs/engineering/MEMBER_ROLE_MANAGEMENT_CONTRACT.md).
+
+V014 development runtime acceptance is bound to candidate81bc489 and its exact CI/tree evidence in [final QC](docs/qc/MEMBER_ROLE_MANAGEMENT_QC_REPORT.md); PR24 remains draft/unmerged.
+
+## V015 member invitations — bounded development gate verified
+
+| Table | Keys/relation | Purpose |
+| --- | --- | --- |
+| organization_invitations | Org/id scope; issuer account/version; unique nullable token digest | Fixed expiry, recipient, revision/generation, lifecycle and current capability digest |
+| invitation_mail_jobs | Invitation/generation unique | Bounded retry queue with no raw token/body |
+| invitation_events | Scoped invitation; unique invitation/revision and org/actor/id | Restricted actor snapshot and membership-join provenance |
+| invitation_receipts | Org/actor/key; scoped event FK | Canonical management replay without repeating side effects |
+| invitation_email_locks | Email digest primary key | Cross-org absent-account serialization before global human locks |
+
+Actual membership insertion creates/advances retained V014 role revision without inventing a role-change event; rejoin never resets history. Existing-account credentials, sessions, explicit grants and other-org roles are preserved. Forward migration only; no production seed. See [V015 runbook](backend/MEMBER_INVITATIONS_MIGRATION.md) and [contract](docs/engineering/MEMBER_INVITATIONS_CONTRACT.md). Candidate31270e8 passed native PostgreSQL/SMTP,271BE,522browser and Docker/restart/logout; see [final QC](docs/qc/MEMBER_INVITATIONS_QC_REPORT.md).
+
+
+## V016 Team settings — implementation in progress
+
+| Table | Integrity | Purpose |
+|---|---|---|
+| team_settings_ledgers | Scoped Team key, nonnegative bounded revision | Retained settings concurrency ledger; lazy zero only in writer |
+| team_settings_events | Team/revision and actor/event uniqueness; scoped Team FK | Immutable restricted before/after and original actor/time |
+| team_settings_receipts | Org/actor/key uniqueness; scoped event FK | Canonical command replay and lost-response receipt lookup |
+
+Assignment mutations preserve Agent identity/config/history and all historical references; detach is blocked for protected Mission/Task/Approval/reporting/AGENT audit attribution. Existing schemas/history are retained. [Contract](docs/engineering/TEAM_SETTINGS_CONTRACT.md), [runbook](backend/TEAM_SETTINGS_MIGRATION.md), [QC pending](docs/qc/TEAM_SETTINGS_QC_REPORT.md).

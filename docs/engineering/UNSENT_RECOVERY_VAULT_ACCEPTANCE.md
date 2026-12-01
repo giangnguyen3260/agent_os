@@ -1,0 +1,21 @@
+# Real worker unsent failure → explicit preparation → fresh Start gate
+
+The controlled Vault graph application enables unsent recovery. Its test-only pre-poll injector waits for the first queued Graph A source-revision0 command, permanently revokes its original Tool grant and creates a distinct fresh grant. It never edits Task/Run/Attempt/claim/evidence state or resets the old grant. The approved operation still pins the revoked grant, so the actual worker must fail before provider transport and atomically create its own unsent attestation.
+
+Browser flow waits for the BLOCKED Run, opens the condition-check page, requires explicit preparation acknowledgement, verifies the2→3 historical preparation receipt and returns to Run details. It approves a new source-revision Tool selection against the replacement grant and separately Starts. Existing real-worker approved Tool, PAUSE/RESUME, accepted dependency outputs, four-Task closure and reviewed import flow continue.
+
+Native assertions require injection observed, exactly one actual worker unsent proof linked to a FAILED Attempt with no provider handoff, one preparation receipt, two immutable Tool approvals, exactly one Tool effect linked by approval key and zero-cost settlement, five FINISHED dispatches, exactly four model sends/usage receipts and unchanged52-microUSD expense. The extra failed admission is local; it is not an extra provider request. Historical first approval stays recorded and is not reused for the fresh source revision.
+
+Disposable combined web/worker role gets SELECT+INSERT only on worker proof and recovery receipts; no UPDATE/DELETE. Grants remain SELECT-only to that login; only the privileged fixture admin changes grant setup for fault injection. No deployed permissions change. The Run page exposes one recovery link for BLOCKED state; a retained browser assertion guards its unique count and destination.
+
+Local Java fixture compile/format/import, JavaScript syntax/diff and retained mocked preparation/history UI checks are separate from execution evidence. Docker/PostgreSQL unavailable locally: the new real worker proof path must pass matching-head Vault CI before claiming acceptance. Provider is controlled/simulated, not paid OpenAI. No merge or deployment.
+
+Initial Vault run reached a BLOCKED Run with a FINISHED/FAILED attempt, then the browser stopped at its recovery-link lookup. The Run template contained two identical links, which violates Playwright strict locator selection. Remove the duplicate rather than weakening the acceptance locator; require one link in the retained dispatch-history browser checks. Matching-head native acceptance remains pending.
+
+The corrected browser flow completed; the next native check exposed a retained context-count expectation of four. Context is snapshotted per Start dispatch before worker execution, including the definite unsent failure. Require five contexts and exactly one linked by dispatch/run/request hash to the unsent proof, while retaining four model sends/usage and 52 microUSD settlement assertions.
+
+## Committed recovery reply loss acceptance
+
+PR144 head `0ba063f051c2fd1c7900c7308107eda90e5efb10` passed all six workflows, including native worker proof, explicit preparation and full closure. The next acceptance extension discards the first successful preparation POST response only after real backend completion. A separate authenticated Run read must already report CREATED revision3 while the UI still reports uncertainty and exposes no receipt. No Start POST may occur. Refreshing eligibility must remove the acknowledgement because preparation already happened; explicit retained-command retry must send the identical key/fingerprint and recover the historical2→3 receipt. Existing native assertions still require exactly one preparation receipt, one failure proof and four provider sends. This extension requires its own matching-head Vault CI; mocked browser passes do not establish committed-response-loss acceptance.
+
+The initial lost-reply test observed uncertainty before the first POST finished, so its independent Run read raced the commit. Wait for the retained retry button to become enabled (send finally completed after reply abort) before reading durable state. Do not loosen CREATED/revision3 assertions or retry the first POST automatically.

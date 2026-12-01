@@ -2,12 +2,8 @@ package com.agentos.mission.application;
 
 import com.agentos.mission.api.dto.CreateMissionRequest;
 import com.agentos.mission.api.dto.MissionResponse;
-import com.agentos.mission.domain.MissionPriority;
 import com.agentos.mission.infrastructure.MissionJpaEntity;
 import com.agentos.mission.infrastructure.MissionJpaRepository;
-import com.agentos.observability.application.AuditService;
-import com.agentos.observability.domain.AuditEventType;
-import com.agentos.organization.infrastructure.OrganizationJpaRepository;
 import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
 import java.util.UUID;
@@ -18,40 +14,15 @@ import org.springframework.transaction.annotation.Transactional;
 public class MissionService {
 
   private final MissionJpaRepository missions;
-  private final OrganizationJpaRepository organizations;
-  private final AuditService auditService;
 
-  public MissionService(
-      MissionJpaRepository missions,
-      OrganizationJpaRepository organizations,
-      AuditService auditService) {
+  public MissionService(MissionJpaRepository missions) {
     this.missions = missions;
-    this.organizations = organizations;
-    this.auditService = auditService;
   }
 
   @Transactional
   public MissionResponse create(UUID organizationId, CreateMissionRequest request) {
-    if (!organizations.existsById(organizationId)) {
-      throw new EntityNotFoundException("Organization not found");
-    }
-    var entity =
-        new MissionJpaEntity(
-            UUID.randomUUID(),
-            organizationId,
-            request.teamId(),
-            request.managerAgentId(),
-            request.title(),
-            request.goal(),
-            request.priority() == null ? MissionPriority.NORMAL : request.priority(),
-            request.budgetLimit());
-    var saved = missions.save(entity);
-    auditService.record(
-        organizationId,
-        saved.getId(),
-        AuditEventType.MISSION_CREATED,
-        "{\"title\":\"" + saved.getTitle() + "\"}");
-    return toResponse(saved);
+    throw new org.springframework.web.server.ResponseStatusException(
+        org.springframework.http.HttpStatus.GONE, "Use scoped Team mission creation");
   }
 
   @Transactional(readOnly = true)
@@ -71,13 +42,8 @@ public class MissionService {
 
   @Transactional
   public MissionResponse requestPlanning(UUID organizationId, UUID missionId) {
-    var mission =
-        missions
-            .findById(missionId)
-            .filter(item -> item.getOrganizationId().equals(organizationId))
-            .orElseThrow(() -> new EntityNotFoundException("Mission not found"));
-    auditService.record(organizationId, missionId, AuditEventType.MISSION_PLANNING_REQUESTED, "{}");
-    return toResponse(mission);
+    throw new org.springframework.web.server.ResponseStatusException(
+        org.springframework.http.HttpStatus.NOT_IMPLEMENTED, "Planning is not implemented");
   }
 
   private MissionResponse toResponse(MissionJpaEntity entity) {

@@ -9,18 +9,39 @@ permissions:
 jobs:
   compose-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Verified PR37 took56 minutes; allow the new history probe/browser slice.
+    # Runtime budget only: all test timeouts, retries and retained selections remain.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - name: Create ephemeral local database secret
         run: |
           python3 - <<'PY'
           import secrets
+          import os
           from pathlib import Path
+          password = secrets.token_urlsafe(24)
+          print('::add-mask::' + password)
           with Path('.env').open('w') as config:
               print('POSTGRES_PASSWORD=' + secrets.token_hex(32), file=config)
               print('APP_PORT=18080', file=config)
+              print('MAILPIT_PORT=18025', file=config)
+              print('AGENTOS_RECOVERY_FRONTEND_BASE_URL=http://127.0.0.1:18080', file=config)
+              print('AGENTOS_INVITATIONS_FRONTEND_BASE_URL=http://127.0.0.1:18080', file=config)
+              print('AGENTOS_INVITATIONS_RETRY_DELAY_SECONDS=1', file=config)
+              print('AGENTOS_BOOTSTRAP_ENABLED=true', file=config)
+              print('AGENTOS_BOOTSTRAP_EMAIL=qc@example.test', file=config)
+              print('AGENTOS_BOOTSTRAP_DISPLAY_NAME=QC Operator', file=config)
+              print('AGENTOS_BOOTSTRAP_PASSWORD=' + password, file=config)
+          with Path(os.environ['GITHUB_ENV']).open('a') as env:
+              print('E2E_EMAIL=qc@example.test', file=env)
+              print('E2E_PASSWORD=' + password, file=env)
           PY
       - name: Validate Compose
         run: docker compose config --quiet
@@ -30,12 +51,568 @@ jobs:
         run: |
           curl --fail --silent http://127.0.0.1:18080/healthz
           curl --fail --silent http://127.0.0.1:18080/missions | grep -q '<app-root'
-          curl --fail --silent http://127.0.0.1:18080/api/v1/organizations | python3 -c 'import json,sys; r=json.load(sys.stdin); assert isinstance(r["data"], list)'
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18080/api/v1/organizations)
+          test "$status" = 401
           status=$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18080/actuator/health)
           test "$status" = 404
+      - name: Verify migrated identity and session schema
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version, success FROM flyway_schema_history ORDER BY installed_rank;"'
+      - name: Provision isolated provider options fixtures
+        run: docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/provider-options-ci-fixture.sql
+      - name: PostgreSQL provider policy operator and options boundary
+        timeout-minutes: 5
+        env:
+          PROVIDER_OPTIONS_DISPOSABLE: '1'
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/provider-options-probe.py
+      # Separate disposable humans keep password reset tests from changing the login fixture.
+      - name: Provision isolated recovery test accounts
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+          INSERT INTO human_accounts(id,email,display_name,password_hash)
+          SELECT gen_random_uuid(), 'recovery-' || surface || '@example.test', 'Recovery QC', password_hash
+          FROM human_accounts CROSS JOIN (VALUES ('desktop'), ('tablet'), ('mobile'), ('race')) AS surfaces(surface)
+          WHERE email = 'qc@example.test';
+          SQL
+      - name: Provision isolated workspace memberships
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+          INSERT INTO human_accounts(id,email,display_name,password_hash)
+          SELECT gen_random_uuid(), 'workspace-qc@example.test', 'Workspace QC', password_hash
+          FROM human_accounts WHERE email = 'qc@example.test';
+          INSERT INTO organizations(id,name,slug,status,created_at,updated_at) VALUES
+          ('11111111-1111-4111-8111-111111111111','QC Workspace Alpha','qc-workspace-alpha','ACTIVE',now(),now()),
+          ('22222222-2222-4222-8222-222222222222','QC Workspace Beta','qc-workspace-beta','ACTIVE',now(),now());
+          INSERT INTO organization_memberships(account_id,organization_id,role)
+          SELECT id, '11111111-1111-4111-8111-111111111111', 'MEMBER'
+          FROM human_accounts WHERE email = 'workspace-qc@example.test';
+          SQL
+      # Fail early on the new slice; every retained probe and browser case still runs below.
+      - name: Provision isolated Task dependency history fixtures
+        run: docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/task-dependency-history-ci-fixture.sql
+      - name: PostgreSQL Task dependency history projection and no-write boundary
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/task-dependency-history-probe.py
+      - name: Provision isolated Task dependencies fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/task-dependencies-ci-fixture.sql
+      - name: PostgreSQL Task dependencies DAG, recovery and authority
+        timeout-minutes: 5
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/task-dependencies-probe.py
+      - name: Provision isolated Task owner history fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/task-owner-history-ci-fixture.sql
+      - name: PostgreSQL Task owner history projection and no-write boundary
+        timeout-minutes: 5
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/task-owner-history-probe.py
+      - name: Provision isolated Task owner fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/task-owner-ci-fixture.sql
+      - name: PostgreSQL Task owner atomicity, recovery and authority
+        timeout-minutes: 5
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/task-owner-probe.py
+      - name: Install browser test dependencies
+        working-directory: frontend
+        run: |
+          npm ci
+          # The Azure Ubuntu mirror transferred 20 MB at 28.6 kB/s in run40001723419.
+          # Keep the signed Ubuntu packages; change only this disposable runner's mirror.
+          sudo python3 - <<'PYAPT'
+          from pathlib import Path
+          files = [p for p in Path('/etc/apt').rglob('*')
+                   if p.is_file() and p.suffix in ('.list', '.sources')]
+          for p in files:
+              source = p.read_text()
+              updated = source.replace('http://azure.archive.ubuntu.com/ubuntu', 'https://archive.ubuntu.com/ubuntu').replace('https://azure.archive.ubuntu.com/ubuntu', 'https://archive.ubuntu.com/ubuntu')
+              if updated != source:
+                  p.write_text(updated)
+          assert all('azure.archive.ubuntu.com' not in p.read_text() for p in files)
+          PYAPT
+          npx playwright install --with-deps chromium
+      - name: Task dependency history browser acceptance across three viewports
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: |
+          node scripts/test-task-dependency-history-validation.cjs
+          npm run test:e2e -- --max-failures=1 --grep 'task dependency history independent QC'
+      - name: Upload synthetic Task dependency history visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task-dependency-history-visuals
+          path: |
+            frontend/qa-visuals/task-dependency-history-*.png
+            frontend/qa-visuals/task-dependency-history-manifest.jsonl
+          if-no-files-found: warn
+      - name: Task dependencies browser acceptance across three viewports
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: |
+          node scripts/test-task-dependencies-validation.cjs
+          npm run test:e2e -- --max-failures=1 --grep 'task dependencies independent QC'
+      - name: Upload synthetic Task dependencies visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task-dependencies-visuals
+          path: |
+            frontend/qa-visuals/task-dependencies-*.png
+            frontend/qa-visuals/task-dependencies-manifest.jsonl
+          if-no-files-found: ignore
+      - name: Task owner history browser acceptance across three viewports
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+          E2E_MAILPIT_URL: http://127.0.0.1:18025
+        run: |
+          node scripts/test-task-owner-history-validation.cjs
+          npm run test:e2e -- --max-failures=1 --grep 'task owner history independent QC'
+      - name: Upload synthetic Task owner history visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task-owner-history-visuals
+          path: |
+            frontend/qa-visuals/owner-history-*.png
+            frontend/qa-visuals/owner-history-manifest.jsonl
+          if-no-files-found: ignore
+      - name: Task owner browser acceptance across three viewports
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+          E2E_MAILPIT_URL: http://127.0.0.1:18025
+        run: |
+          node scripts/test-task-owner-validation.cjs
+          npm run test:e2e -- --max-failures=1 --grep 'task owner independent QC'
+      - name: Upload synthetic Task owner visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task-owner-visuals
+          path: |
+            frontend/qa-visuals/task-owner-*.png
+            frontend/qa-visuals/task-owner-manifest.jsonl
+          if-no-files-found: ignore
+      - name: Provision isolated dashboard tasks
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/dashboard-ci-fixture.sql
+      - name: Provision isolated team creation fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/team-create-ci-fixture.sql
+      - name: Provision isolated Agent Studio fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/agent-studio-ci-fixture.sql
+      - name: Provision isolated activation review fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/agent-activation-ci-fixture.sql
+      - name: Provision isolated Agent directory fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/agent-directory-ci-fixture.sql
+      - name: Provision isolated Team directory fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/team-directory-ci-fixture.sql
+      - name: Provision isolated Team workspace fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/team-workspace-ci-fixture.sql
+      - name: Provision isolated Mission creation fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/mission-create-ci-fixture.sql
+      - name: PostgreSQL Mission creation persistence and concurrent replay
+        timeout-minutes: 3
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/mission-create-probe.py
+      - name: Provision Mission directory fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/mission-directory-ci-fixture.sql
+      - name: PostgreSQL Mission directory projection and read boundary
+        timeout-minutes: 2
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/mission-directory-probe.py
+      - name: Provision Mission workspace fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/mission-workspace-ci-fixture.sql
+      - name: PostgreSQL Mission workspace scope and read boundary
+        timeout-minutes: 2
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/mission-workspace-probe.py
+      - name: PostgreSQL Task detail scope and read boundary
+        timeout-minutes: 2
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/task-detail-probe.py
+      - name: Provision Task creation fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/task-create-ci-fixture.sql
+      - name: PostgreSQL Task creation persistence and concurrent replay
+        timeout-minutes: 3
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/task-create-probe.py
+      - name: Provision isolated Approval Center fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/approval-center-ci-fixture.sql
+      - name: PostgreSQL Approval Center projection and read boundary
+        timeout-minutes: 2
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/approval-center-probe.py
+      - name: Provision isolated Approval Detail fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/approval-detail-ci-fixture.sql
+      - name: PostgreSQL Approval Detail decisions and revocation boundary
+        timeout-minutes: 4
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/approval-detail-probe.py
+      - name: Provision isolated Approval Information fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/approval-information-ci-fixture.sql
+      - name: PostgreSQL Approval Information transitions and receipt boundary
+        timeout-minutes: 4
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/approval-information-probe.py
+      - name: Provision isolated Member access fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/member-access-ci-fixture.sql
+      - name: PostgreSQL Member access inventory and read boundary
+        timeout-minutes: 2
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/member-access-probe.py
+      - name: Provision isolated Approval Grant Management fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/approval-grant-management-ci-fixture.sql
+      - name: PostgreSQL Approval Grant Management mutations and authority
+        timeout-minutes: 5
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/approval-grant-management-probe.py
+      - name: Provision isolated Member role management fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/member-role-management-ci-fixture.sql
+      - name: PostgreSQL Member role management authority and persistence
+        timeout-minutes: 5
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/member-role-management-probe.py
+      - name: Provision isolated Member invitation fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/member-invitations-ci-fixture.sql
+      - name: Focused invitation native-dialog regression across three viewports
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+          E2E_MAILPIT_URL: http://127.0.0.1:18025
+        # Observed C5 teardown race: prove the fix early, retaining all780 below.
+        run: npm run test:e2e -- --max-failures=1 member-invitations.spec.mjs --grep 'INV-B08'
+      - name: PostgreSQL and SMTP Member invitation authority and acceptance
+        timeout-minutes: 5
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+          E2E_MAILPIT_URL: http://127.0.0.1:18025
+          INV_SMTP_STOP_COMMAND: '["docker","compose","pause","mailpit"]'
+          INV_SMTP_START_COMMAND: '["docker","compose","unpause","mailpit"]'
+        run: python3 scripts/member-invitations-probe.py
+      - name: Provision isolated Team settings fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/team-settings-ci-fixture.sql
+      - name: PostgreSQL Team settings authority and atomic update
+        timeout-minutes: 5
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/team-settings-probe.py
+      - name: Provision isolated Organization Map fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/organization-map-ci-fixture.sql
+      - name: PostgreSQL Organization Map scope and no-write projection
+        timeout-minutes: 3
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/organization-map-probe.py
+      - name: Provision isolated Agent Permissions fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/agent-permissions-ci-fixture.sql
+      - name: PostgreSQL Agent Permissions exact projection and no-write boundary
+        timeout-minutes: 3
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/agent-permissions-probe.py
+      - name: Provision isolated Trace Explorer fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/trace-explorer-ci-fixture.sql
+      - name: PostgreSQL Trace Explorer safe activity and no-write boundary
+        timeout-minutes: 3
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/trace-explorer-probe.py
+      - name: Provision isolated Task Draft Edit fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/task-draft-edit-ci-fixture.sql
+      - name: PostgreSQL Task Draft Edit atomicity and authority
+        timeout-minutes: 5
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/task-draft-edit-probe.py
+      - name: Provision isolated Task Edit History fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/task-edit-history-ci-fixture.sql
+      - name: PostgreSQL Task Edit History projection and no-write boundary
+        timeout-minutes: 3
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/task-edit-history-probe.py
+      - name: Provision isolated Mission intake fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/mission-intake-ci-fixture.sql
+      - name: PostgreSQL Mission intake atomicity and task boundary
+        timeout-minutes: 5
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/mission-intake-probe.py
+      - name: Provision isolated Mission intake history fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/mission-intake-history-ci-fixture.sql
+      - name: PostgreSQL Mission intake history projection and no-write boundary
+        timeout-minutes: 4
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/mission-intake-history-probe.py
+      - name: Workspace navigation browser acceptance across three viewports
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: npm run test:e2e -- --max-failures=1 --grep 'workspace navigation independent QC'
+      - name: Upload synthetic workspace navigation visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-navigation-visuals
+          path: |
+            frontend/qa-visuals/workspace-navigation-*.png
+            frontend/qa-visuals/workspace-navigation-manifest.jsonl
+          if-no-files-found: ignore
+      - name: Provision recorded Run review browser fixtures
+        run: |
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/execution-review-ci-fixture.sql
+      - name: Retained real backend browser regression
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+          E2E_MAILPIT_URL: http://127.0.0.1:18025
+        # Disjoint selections; full retained baseline, one worker and zero retries.
+        run: |
+          node scripts/test-mission-intake-history-validation.cjs
+          node scripts/test-mission-intake-validation.cjs
+          node scripts/test-task-history-validation.cjs
+          npm run test:e2e -- --max-failures=1 --grep-invert 'task owner independent QC|task owner history independent QC|workspace navigation independent QC|task dependencies independent QC|task dependency history independent QC'
+      - name: Upload synthetic Mission intake history visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mission-intake-history-visuals
+          path: |
+            frontend/qa-visuals/intake-history-*.png
+            frontend/qa-visuals/intake-history-manifest.jsonl
+          if-no-files-found: ignore
+      - name: Upload synthetic Mission intake visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mission-intake-visuals
+          path: |
+            frontend/qa-visuals/mission-intake-*.png
+            frontend/qa-visuals/mission-intake-manifest.jsonl
+          if-no-files-found: ignore
+      - name: Upload synthetic Task Edit History visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task-edit-history-visuals
+          path: |
+            frontend/qa-visuals/task-edit-history-*.png
+            frontend/qa-visuals/task-edit-history-manifest.jsonl
+          if-no-files-found: ignore
+      - name: Upload synthetic Task Draft Edit visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task-draft-edit-visuals
+          path: |
+            frontend/qa-visuals/task-draft-edit-*.png
+            frontend/qa-visuals/task-draft-edit-manifest.jsonl
+          if-no-files-found: ignore
+      - name: Upload synthetic Trace Explorer visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trace-explorer-visuals
+          path: frontend/qa-visuals/trace-explorer-*.png
+          if-no-files-found: ignore
+      - name: Upload synthetic Agent Permissions visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-permissions-visuals
+          path: frontend/qa-visuals/agent-permissions-*.png
+          if-no-files-found: ignore
+      - name: Upload synthetic Organization Map visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: organization-map-visuals
+          path: frontend/qa-visuals/organization-map-*.png
+          if-no-files-found: ignore
+      - name: Upload synthetic Approval Center visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: approval-center-visuals
+          path: frontend/qa-visuals/approval-center-*.png
+          if-no-files-found: ignore
+      - name: Upload synthetic Approval Detail visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: approval-detail-visuals
+          path: frontend/qa-visuals/approval-detail-*.png
+          if-no-files-found: ignore
+      - name: Upload synthetic Approval Information visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: approval-information-visuals
+          path: frontend/qa-visuals/approval-information-*.png
+          if-no-files-found: ignore
+      - name: Upload synthetic Member access visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: member-access-visuals
+          path: frontend/qa-visuals/member-access-*.png
+          if-no-files-found: ignore
+      - name: Upload synthetic Approval Grant Management visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: approval-grant-management-visuals
+          path: frontend/qa-visuals/approval-grant-management-*.png
+          if-no-files-found: ignore
+      - name: Upload synthetic Member role management visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: member-role-management-visuals
+          path: frontend/qa-visuals/member-role-management-*.png
+          if-no-files-found: ignore
+      - name: Upload synthetic Member invitation visual evidence
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: member-invitations-visuals
+          path: frontend/qa-visuals/member-invitations-*.png
+          if-no-files-found: ignore
+      - name: Upload synthetic Team settings visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: team-settings-visuals
+          path: frontend/qa-visuals/team-settings-*.png
+          if-no-files-found: ignore
+      - name: PostgreSQL concurrent Agent Draft creation and replay
+        timeout-minutes: 2
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/agent-create-race-probe.py
+      - name: PostgreSQL Agent Studio optimistic concurrency and replay
+        timeout-minutes: 2
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/agent-studio-race-probe.py
+      - name: PostgreSQL activation preflight no-mutation boundary
+        timeout-minutes: 2
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/agent-activation-probe.py
+      - name: PostgreSQL directory projection and read boundary
+        timeout-minutes: 2
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/agent-directory-probe.py
+      - name: PostgreSQL Team directory projection and read boundary
+        timeout-minutes: 2
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/team-directory-probe.py
+      - name: PostgreSQL Team workspace read boundary
+        timeout-minutes: 2
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: python3 scripts/team-workspace-probe.py
+      - name: PostgreSQL barrier for concurrent login and password reset
+        timeout-minutes: 2
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+          E2E_MAILPIT_URL: http://127.0.0.1:18025
+        run: |
+          # Bound database waits in this disposable CI stack, including application connections.
+          docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+          ALTER SYSTEM SET statement_timeout='15s';
+          ALTER SYSTEM SET lock_timeout='10s';
+          SELECT pg_reload_conf();
+          SQL
+          python3 scripts/recovery-race-probe.py
+      - name: Session and account survive backend restart
+        env:
+          E2E_BASE_URL: http://127.0.0.1:18080
+        run: |
+          python3 scripts/auth-session-probe.py save
+          docker compose restart backend
+          docker compose up --detach --wait --wait-timeout 180
+          python3 scripts/auth-session-probe.py resume
+      - name: Verify PostgreSQL backup and restore
+        timeout-minutes: 5
+        run: |
+          docker compose stop backend
+          bash scripts/check-postgres-restore.sh
       - name: Container status
         if: always()
         run: docker compose ps --all
       - name: Stop disposable CI stack
         if: always()
-        run: docker compose down --volumes
+        run: |
+          python3 -c 'from pathlib import Path; Path("auth-session-probe.json").unlink(missing_ok=True)'
+          docker compose down --volumes
+  java-format-review:
+    # Downloadable formatting diff helps contributors without a local Java21 toolchain.
+    # This diagnostic does not replace the required Code quality formatting gate.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Generate Google Java formatting patch
+        run: |
+          mvn --batch-mode --no-transfer-progress -f backend/pom.xml spotless:apply
+          git diff -- backend/src > java-format.patch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: java-format-review
+          path: java-format.patch
+          if-no-files-found: error

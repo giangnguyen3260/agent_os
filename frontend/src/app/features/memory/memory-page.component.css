@@ -1,0 +1,76 @@
+main {
+  max-width: 900px;
+  margin: 24px auto;
+  padding: 16px;
+  color: #173b32;
+}
+
+section {
+  border: 1px solid #c5ded3;
+  border-radius: 12px;
+  padding: 16px;
+  margin: 16px 0;
+}
+
+label,
+form,
+.entries button {
+  display: grid;
+  gap: 6px;
+}
+
+form {
+  margin: 12px 0;
+}
+
+.actions,
+.checkbox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+
+button,
+select,
+input,
+textarea {
+  font: inherit;
+}
+
+button,
+select,
+input:not([type='checkbox']),
+textarea {
+  padding: 8px 12px;
+}
+
+form > button {
+  justify-self: start;
+}
+
+.entries {
+  list-style: none;
+  padding: 0;
+}
+
+.entries button {
+  text-align: start;
+  width: 100%;
+  margin-bottom: 6px;
+}
+
+.entries button,
+dd,
+.content,
+details {
+  overflow-wrap: anywhere;
+}
+
+.content {
+  white-space: pre-wrap;
+}
+
+.error {
+  color: #9c2323;
+}

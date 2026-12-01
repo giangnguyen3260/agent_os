@@ -1,0 +1,256 @@
+@if (
+  enabled() ||
+  disableEnabled() ||
+  enableVisible() ||
+  rotateEnabled() ||
+  canCheck() ||
+  canDiscover() ||
+  error()
+) {
+  <section class="provider-rename" [attr.aria-label]="panelLabel()">
+    @if (error()) {
+      <p role="alert">{{ error() }}</p>
+    }
+    @if (currentCheck() && checkResult(); as check) {
+      <p role="status">{{ check.message }}</p>
+      @if (!check.done) {
+        <button type="button" [disabled]="busy()" (click)="refreshCheck()">
+          Cập nhật trạng thái
+        </button>
+        @if (currentCheck()?.review?.operation === 'model-discoveries') {
+          <p>Rời màn hình không hủy yêu cầu đã nhận.</p>
+        }
+      }
+      @if (check.catalogue; as catalogue) {
+        <section aria-label="Danh sách model" [attr.aria-busy]="busy()">
+          <h3>Danh sách model</h3>
+          <p>
+            Kết quả lịch sử được ghi nhận lúc
+            <time [attr.datetime]="catalogue.completedAt">{{
+              catalogue.completedAt | date: 'dd/MM/yyyy HH:mm:ss'
+            }}</time
+            >.
+          </p>
+          @if (modelPage(); as page) {
+            @if (catalogue.count === 0) {
+              <p>Không có model trong kết quả khám phá.</p>
+            } @else {
+              <p role="status">
+                Hiển thị {{ page.page * 20 + 1 }}–
+                {{ page.page * 20 + page.items.length }} trong
+                {{ catalogue.count }} model.
+              </p>
+              <ul class="provider-models">
+                @for (model of page.items; track model.id) {
+                  <li>
+                    <span class="provider-model-id">{{ model.id }}</span>
+                    @if (model.displayName && model.displayName !== model.id) {
+                      <span>{{ model.displayName }}</span>
+                    }
+                  </li>
+                }
+              </ul>
+              @if (catalogue.count > 20) {
+                <nav aria-label="Phân trang danh sách model">
+                  <button
+                    type="button"
+                    [disabled]="busy() || page.page === 0"
+                    (click)="loadModelPage(page.page - 1)"
+                  >
+                    Trang trước
+                  </button>
+                  <button
+                    type="button"
+                    [disabled]="
+                      busy() || (page.page + 1) * 20 >= catalogue.count
+                    "
+                    (click)="loadModelPage(page.page + 1)"
+                  >
+                    Trang tiếp
+                  </button>
+                </nav>
+              }
+            }
+          }
+          @let failedPage = modelPageError();
+          @if (failedPage !== null) {
+            <p role="alert">Không thể đọc danh sách model.</p>
+            <button
+              type="button"
+              [disabled]="busy()"
+              (click)="loadModelPage(failedPage)"
+            >
+              Thử tải lại danh sách
+            </button>
+          } @else if (!modelPage() && busy()) {
+            <p role="status">Đang đọc danh sách model.</p>
+          }
+        </section>
+      }
+    }
+    @if (pending(); as attempt) {
+      <div
+        [attr.data-testid]="'provider-' + attempt.review.operation + '-unknown'"
+      >
+        <p role="status">
+          Chưa xác nhận được kết quả
+          {{ operationNames[attempt.review.operation] }}. Hãy kiểm tra biên nhận
+          trước khi gửi yêu cầu khác.
+        </p>
+        <button type="button" [disabled]="busy()" (click)="checkReceipt()">
+          Kiểm tra kết quả
+        </button>
+        @if (receiptMessage()) {
+          <p role="status">{{ receiptMessage() }}</p>
+        }
+      </div>
+    } @else if (needsRefresh()) {
+      <button type="button" (click)="refreshRequested.emit()">
+        Tải lại kết nối
+      </button>
+    } @else if (
+      enabled() ||
+      disableEnabled() ||
+      enableVisible() ||
+      rotateEnabled() ||
+      canCheck() ||
+      canDiscover()
+    ) {
+      @if (review(); as change) {
+        @if (change.operation === 'rotate') {
+          <form
+            data-testid="provider-rotate-review"
+            novalidate
+            (submit)="submitRotate($event, rotateKey)"
+          >
+            <h3>Thay API key</h3>
+            <p>
+              Kết nối: <strong>{{ change.name }}</strong>
+            </p>
+            <p>Phiên bản khóa: {{ change.expectedCredentialRevision }}</p>
+            <label
+              >API key mới
+              <input
+                #rotateKey
+                type="password"
+                autocomplete="new-password"
+                [disabled]="busy()"
+                maxlength="4096"
+                required
+              />
+            </label>
+            <button type="submit" [disabled]="busy()">
+              Xác nhận thay API key
+            </button>
+            <button type="button" [disabled]="busy()" (click)="edit()">
+              Hủy
+            </button>
+          </form>
+        } @else if (change.operation !== 'rename') {
+          <div
+            [attr.data-testid]="'provider-' + change.operation + '-review'"
+            role="region"
+            [attr.aria-label]="
+              'Xem lại thao tác ' + operationNames[change.operation]
+            "
+          >
+            <h3>Xem lại thao tác {{ operationNames[change.operation] }}</h3>
+            <p>
+              Kết nối: <strong>{{ change.name }}</strong>
+            </p>
+            <p>Phiên bản cấu hình: {{ change.expectedRevision }}</p>
+            @if (change.operation === 'model-discoveries') {
+              <p>Phiên bản khóa: {{ change.expectedCredentialRevision }}</p>
+            }
+            <button type="button" [disabled]="busy()" (click)="confirm()">
+              Xác nhận {{ operationNames[change.operation] }}
+            </button>
+            <button type="button" [disabled]="busy()" (click)="edit()">
+              Hủy
+            </button>
+          </div>
+        } @else {
+          <div
+            data-testid="provider-rename-review"
+            role="region"
+            aria-label="Xem lại đổi tên"
+          >
+            <h3>Xem lại thay đổi</h3>
+            <p>
+              Tên hiện tại: <strong>{{ change.beforeName }}</strong>
+            </p>
+            <p>
+              Tên mới: <strong>{{ change.name }}</strong>
+            </p>
+            <p>Phiên bản cấu hình: {{ change.expectedRevision }}</p>
+            <button type="button" [disabled]="busy()" (click)="confirm()">
+              Xác nhận đổi tên
+            </button>
+            <button type="button" [disabled]="busy()" (click)="edit()">
+              Chỉnh sửa tên
+            </button>
+          </div>
+        }
+      } @else if (editing()) {
+        <form
+          data-testid="provider-rename-form"
+          novalidate
+          (submit)="prepareReview($event)"
+        >
+          <label
+            >Tên mới
+            <input
+              #newName
+              type="text"
+              [disabled]="busy()"
+              [value]="name()"
+              (input)="name.set(newName.value)"
+              required
+            />
+          </label>
+          <button type="submit" [disabled]="busy()">Xem lại thay đổi</button>
+        </form>
+      } @else {
+        @if (enabled()) {
+          <button type="button" (click)="start()">Đổi tên</button>
+        }
+        @if (canCheck()) {
+          <button
+            type="button"
+            [disabled]="busy() || (!!currentCheck() && !checkResult()?.done)"
+            (click)="prepareAccessCheck()"
+          >
+            Kiểm tra kết nối
+          </button>
+        }
+        @if (canDiscover()) {
+          <button
+            type="button"
+            [disabled]="busy() || (!!currentCheck() && !checkResult()?.done)"
+            (click)="prepareModelDiscovery()"
+          >
+            Khám phá model
+          </button>
+        }
+        @if (rotateEnabled()) {
+          <button type="button" (click)="prepareRotate()">Thay API key</button>
+        }
+        @if (disableEnabled()) {
+          <button type="button" (click)="prepareDisable()">Tắt kết nối</button>
+        }
+        @if (enableVisible()) {
+          <button
+            type="button"
+            [disabled]="!!enableUnavailable()"
+            (click)="prepareEnable()"
+          >
+            Bật lại kết nối
+          </button>
+          @if (enableUnavailable()) {
+            <p role="status">{{ enableUnavailable() }}</p>
+          }
+        }
+      }
+    }
+  </section>
+}

@@ -1,0 +1,66 @@
+name: Provider completion boundary
+on:
+  pull_request:
+    paths:
+      - 'backend/src/main/java/com/agentos/providercreation/**'
+      - 'backend/src/main/java/com/agentos/provideradmission/**'
+      - 'backend/src/main/java/com/agentos/providerrename/**'
+      - 'backend/src/main/java/com/agentos/providermetadata/**'
+      - 'backend/src/main/java/com/agentos/providervault/Provider*VaultConfiguration.java'
+      - 'backend/src/main/java/com/agentos/providervault/ProviderMetadataVaultRuntime.java'
+      - 'backend/src/main/java/com/agentos/providervault/ProviderCommandRuntime.java'
+      - 'backend/src/main/java/com/agentos/providervault/ProviderVaultConfiguration.java'
+      - 'backend/src/test/java/com/agentos/providervault/Provider*VaultConfigurationTest.java'
+      - 'backend/src/main/java/com/agentos/providerpolicy/**'
+      - 'backend/src/test/java/com/agentos/providerpolicy/Provider*Receipt*Test.java'
+      - 'backend/src/test/java/com/agentos/providerpolicy/ProviderRename*.java'
+      - 'backend/src/test/java/com/agentos/providerpolicy/ProviderCreateHttpPostgresIT.java'
+      - 'backend/src/main/java/com/agentos/providertransport/**'
+      - 'backend/src/main/java/com/agentos/providercompletion/**'
+      - 'backend/src/main/java/com/agentos/providerreceipts/**'
+      - 'backend/src/test/java/com/agentos/providertransport/**'
+      - 'backend/src/test/java/com/agentos/providercompletion/**'
+      - '.github/workflows/provider-completion-boundary.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  provider-completion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: agentos_test
+          POSTGRES_USER: agentos
+          POSTGRES_PASSWORD: agentos_ci_only
+        ports:
+          - 15432:5432
+        options: >-
+          --health-cmd "pg_isready -U agentos -d agentos_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Google Java import rules
+        run: python3 scripts/check-java-imports.py
+      - name: Verify owned completion and explicit receipt recovery
+        env:
+          TASK_EDIT_TEST_JDBC_URL: jdbc:postgresql://127.0.0.1:15432/agentos_test
+          TASK_EDIT_TEST_DB_USER: agentos
+          TASK_EDIT_TEST_DB_PASSWORD: agentos_ci_only
+        run: mvn --batch-mode --no-transfer-progress -f backend/pom.xml '-Dtest=ProviderCreateResponsesTest,ProviderCreateBodyTest,ProviderRenameBodyTest,ProviderRenameResponsesTest,ProviderDisable*Test,ProviderEnable*Test,ProviderCsrfHandlerTest,ProviderCreateRequestTest,CredentialBoundaryTest,CommandBoundaryTest,ProviderCompletion*Test,ProviderCompletionPostgresIT,ProviderRenameCoordinatorTest,ProviderRenamePostgresIT,ProviderRenameVaultConfigurationTest,ProviderVaultConfigurationTest,ProviderRenameRequestTest,ProviderRenameHttpConfigurationTest,ProviderOwnReceiptDispatchTest,ProviderOwnReceiptFeatureTest,ProviderRenameHttpPostgresIT,ProviderCreateHttpPostgresIT' verify
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: provider-completion-boundary-evidence
+          path: |
+            backend/target/surefire-reports
+            backend/target/site/jacoco
