@@ -2321,6 +2321,37 @@ values(?,?,?,?,0,1,1,?,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
               + " to vault_browser_web");
       statement.execute(
           "grant select,insert,update on public.mission_plan_selections to vault_browser_web");
+      // The integrated Mission fixture creates references through the public HTTP APIs.
+      for (String table :
+          java.util.List.of(
+              "memory_entries",
+              "memory_entry_versions",
+              "knowledge_documents",
+              "knowledge_document_versions",
+              "mission_knowledge_documents")) {
+        statement.execute("grant select,insert on public." + table + " to vault_browser_web");
+        try (var privileges =
+            statement.executeQuery(
+                "select has_table_privilege('vault_browser_web','public."
+                    + table
+                    + "','SELECT'),"
+                    + " has_table_privilege('vault_browser_web','public."
+                    + table
+                    + "','INSERT'),"
+                    + " has_table_privilege('vault_browser_web','public."
+                    + table
+                    + "','UPDATE'),"
+                    + " has_table_privilege('vault_browser_web','public."
+                    + table
+                    + "','DELETE')")) {
+          if (!privileges.next()
+              || !privileges.getBoolean(1)
+              || !privileges.getBoolean(2)
+              || privileges.getBoolean(3)
+              || privileges.getBoolean(4))
+            throw new IllegalStateException("Disposable reference privilege mismatch");
+        }
+      }
       // Explicit approval writer for this disposable acceptance login only, never production
       // grants.
       statement.execute(
