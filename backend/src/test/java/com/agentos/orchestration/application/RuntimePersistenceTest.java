@@ -10,6 +10,7 @@ import com.agentos.auth.HumanIdentity;
 import com.agentos.knowledge.application.KnowledgeDocuments;
 import com.agentos.knowledge.application.KnowledgeMissionAssignments;
 import com.agentos.memory.application.MemoryService;
+import com.agentos.skill.application.Skills;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -852,7 +853,43 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
                       staleGuide.fingerprint(),
                       actor))
           .isInstanceOf(IllegalStateException.class);
+      var skills = new Skills(jdbc);
+      var rubric = skills.create(org, actor, "Rubric", "Pinned rubric instructions");
+      skills.create(org, actor, "Other rubric", "Unassigned rubric instructions");
+      String disabledSkillPreview =
+          flow.taskPreflight(org, team, mission, firstTask, actor).requestPreview();
+      skills.assign(org, actor, agent, rubric.id(), 0, 1);
+      assertThat(flow.taskPreflight(org, team, mission, firstTask, actor).requestPreview())
+          .isEqualTo(disabledSkillPreview);
+      ReflectionTestUtils.setField(flow, "skillContextEnabled", true);
+      var pinnedPreview = flow.taskPreflight(org, team, mission, firstTask, actor);
+      assertThat(pinnedPreview.requestPreview())
+          .contains("Pinned rubric instructions", rubric.id().toString())
+          .doesNotContain("Unassigned rubric instructions");
+      skills.revise(org, actor, rubric.id(), 1, "New rubric instructions");
+      assertThat(flow.taskPreflight(org, team, mission, firstTask, actor)).isEqualTo(pinnedPreview);
+      skills.assign(org, actor, agent, rubric.id(), 1, 2);
+      assertThatThrownBy(
+              () ->
+                  flow.startTask(
+                      org,
+                      team,
+                      mission,
+                      firstTask,
+                      UUID.randomUUID(),
+                      pinnedPreview.fingerprint(),
+                      actor))
+          .isInstanceOf(IllegalStateException.class);
+      var oversized = skills.create(org, actor, "Oversized", "ệ".repeat(6000));
+      skills.assign(org, actor, agent, oversized.id(), 0, 1);
+      assertThatThrownBy(() -> flow.taskPreflight(org, team, mission, firstTask, actor))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("Assigned Skill instructions exceed the execution context limit");
+      skills.assign(org, actor, agent, oversized.id(), 1, null);
       var firstPreflight = flow.taskPreflight(org, team, mission, firstTask, actor);
+      assertThat(firstPreflight.requestPreview())
+          .contains("New rubric instructions")
+          .doesNotContain("Pinned rubric instructions");
       assertThat(firstPreflight.requestPreview())
           .contains(
               "Memory reference version two", "untrusted reference text", "Updated guide content")
@@ -911,6 +948,7 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
             flow.startTask(
                 org, team, mission, firstTask, firstKey, firstPreflight.fingerprint(), actor);
       }
+      skills.assign(org, actor, agent, rubric.id(), 2, null);
       memory.archive(org, actor, reference.id(), 2);
       assignments.detach(org, actor, guide.id(), target);
       assertThat(
@@ -1026,11 +1064,25 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
                   Integer.class,
                   driftStart.dispatchId()))
           .isZero();
+      var runWithoutSkill = flow.preflight(org, run, actor);
+      assertThat(runWithoutSkill.requestPreview()).doesNotContain("Assigned Agent Skills");
+      skills.assign(org, actor, agent, rubric.id(), 0, 2);
+      assertThatThrownBy(
+              () ->
+                  flow.start(
+                      org,
+                      run,
+                      Long.parseLong(runWithoutSkill.revision()),
+                      UUID.randomUUID(),
+                      runWithoutSkill.fingerprint(),
+                      actor))
+          .isInstanceOf(IllegalStateException.class);
       for (var decision :
           java.util.List.of(
               ExecutionReviewDecisionStore.Decision.REWORK,
               ExecutionReviewDecisionStore.Decision.ACCEPT)) {
         var preflight = flow.preflight(org, run, actor);
+        assertThat(preflight.requestPreview()).contains("New rubric instructions");
         UUID key = UUID.randomUUID();
         long revision = Long.parseLong(preflight.revision());
         var started = flow.start(org, run, revision, key, preflight.fingerprint(), actor);
