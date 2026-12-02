@@ -102,6 +102,10 @@ public final class OpenAiExecutionFlow {
   private boolean knowledgeContextEnabled;
 
   @org.springframework.beans.factory.annotation.Value(
+      "${agentos.execution.skill-context.enabled:false}")
+  private boolean skillContextEnabled;
+
+  @org.springframework.beans.factory.annotation.Value(
       "${agentos.execution.unsent-recovery.enabled:false}")
   private boolean unsentRecoveryEnabled;
 
@@ -400,7 +404,7 @@ where d.organization_id=? and d.actor_id=? and d.idempotency_key=?
           // Reuse the standard Run admission and body storage; persist the exact task preflight for
           // replay.
           var prepared = prepare(org, run);
-          if ((memoryContextEnabled || knowledgeContextEnabled)
+          if ((memoryContextEnabled || knowledgeContextEnabled || skillContextEnabled)
               && !prepared.sha().equals(p.model().sha())) throw unavailable();
           var started = start(org, run, 0, key, fingerprint(0, prepared), actor);
           jdbc.update(
@@ -456,7 +460,8 @@ where exists(select 1 from organizations o where o.id=t.organization_id and o.st
                               rs.getString(10),
                               null,
                               memory(org, team, mission, task, owner),
-                              knowledge(org, team, mission)),
+                              knowledge(org, team, mission),
+                              skills(org, owner)),
                           settings.outputTokens()));
               var p = new Prepared(owner, connection, rs.getLong(6), model, body, sha(body), null);
               String hash =
@@ -529,7 +534,8 @@ where r.organization_id=? and r.id=?
                               rs.getObject(5, UUID.class),
                               rs.getObject(6, UUID.class),
                               rs.getObject(4, UUID.class)),
-                          knowledge(org, team, rs.getObject(5, UUID.class))),
+                          knowledge(org, team, rs.getObject(5, UUID.class)),
+                          skills(org, rs.getObject(4, UUID.class))),
                       settings.outputTokens());
               if (!settings.model().equals(request.model())) throw unavailable();
               if (!models.configurationGranted(
@@ -564,6 +570,10 @@ where r.organization_id=? and r.id=?
         : null;
   }
 
+  private String skills(UUID org, UUID agent) {
+    return skillContextEnabled ? ExecutionSkillContext.capture(jdbc, org, agent) : null;
+  }
+
   private List<ModelMessage> messages(
       String responsibilities,
       String format,
@@ -572,9 +582,11 @@ where r.organization_id=? and r.id=?
       String criteria,
       ExecutionDependencyContextStore.Captured context,
       String memory,
-      String knowledge) {
+      String knowledge,
+      String skills) {
     var messages = new java.util.ArrayList<ModelMessage>();
     String system = responsibilities + "\nOutput format: " + format;
+    if (skills != null) system += "\n" + skills;
     if (memory != null) system += "\n" + ExecutionMemoryContext.INSTRUCTION;
     if (knowledge != null) system += "\n" + ExecutionKnowledgeContext.INSTRUCTION;
     if (context != null && context.count() > 0)
