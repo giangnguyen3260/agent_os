@@ -1,3 +1,4 @@
+import {DOCUMENT} from '@angular/common';
 import {HttpClient, HttpErrorResponse} from '@angular/common/http';
 import {
   Component,
@@ -26,6 +27,8 @@ interface Dispatch {
   sourceRevision: string;
   createdAt: string;
   handedOff: boolean;
+  attemptId?: string | null;
+  modelId?: string | null;
 }
 interface ToolEffect {
   id: string;
@@ -50,7 +53,12 @@ interface Run {
   status: string;
   revision: string;
   waitReason: string | null;
-  attempts: {id: string; number: number; status: string}[];
+  attempts: {
+    id: string;
+    number: number;
+    status: string;
+    reconciledAt?: string | null;
+  }[];
 }
 @Component({
   standalone: true,
@@ -62,6 +70,18 @@ interface Run {
       <button (click)="load()" [disabled]="busy()">Tải lại</button>
       <p role="status">{{ busy() ? 'Đang tải…' : message() }}</p>
       @if (data(); as run) {
+        <a
+          [routerLink]="[
+            '/workspace',
+            org,
+            'teams',
+            run.teamId,
+            'missions',
+            run.missionId,
+            'workspace',
+          ]"
+          >Về Mission</a
+        >
         <a
           [routerLink]="[
             '/workspace',
@@ -172,7 +192,16 @@ interface Run {
           </p>
           @for (e of effects; track e.id) {
             <article>
-              <p>{{ e.tool }} v{{ e.version }} · Attempt {{ e.attemptId }}</p>
+              <p>
+                {{ e.tool }} v{{ e.version }} ·
+                @if (hasAttempt(run, e.attemptId)) {
+                  <button type="button" (click)="focusAttempt(e.attemptId)">
+                    Attempt {{ e.attemptId }}
+                  </button>
+                } @else {
+                  Attempt {{ e.attemptId }}
+                }
+              </p>
               <p>SHA đầu vào: {{ e.inputSha256 }}</p>
               <p>
                 {{ e.utf8Bytes }} byte UTF-8 · {{ e.codePoints }} ký tự Unicode
@@ -205,6 +234,18 @@ interface Run {
                     : 'Chưa ghi nhận handoff tới provider'
                 }}
               </p>
+              @if (d.modelId) {
+                <p>Model: {{ d.modelId }}</p>
+              }
+              @if (d.attemptId; as attemptId) {
+                @if (hasAttempt(run, attemptId)) {
+                  <button type="button" (click)="focusAttempt(attemptId)">
+                    Xem Attempt của lệnh Start
+                  </button>
+                } @else {
+                  <p>Attempt {{ attemptId }}</p>
+                }
+              }
               @if (d.state === 'QUEUED') {
                 <p>
                   Đang chờ worker nhận lệnh; kiểm tra điều khiển thực thi
@@ -228,9 +269,14 @@ interface Run {
         <h2>100 attempt gần nhất</h2>
         <ul>
           @for (attempt of run.attempts; track attempt.id) {
-            <li>
+            <li [id]="'attempt-' + attempt.id" tabindex="-1">
               Attempt {{ attempt.number }} · {{ attempt.status }} ·
               {{ attempt.id }}
+              @if (attempt.reconciledAt) {
+                <p>Đã đối soát lúc {{ attempt.reconciledAt }}</p>
+              } @else if (attempt.status === 'UNKNOWN') {
+                <p>Chưa xác nhận được kết quả của Attempt.</p>
+              }
             </li>
           } @empty {
             <li>Chưa có attempt.</li>
@@ -241,6 +287,16 @@ interface Run {
   `,
 })
 export class ExecutionRunComponent {
+  private readonly document = inject(DOCUMENT);
+
+  focusAttempt(id: string): void {
+    this.document.getElementById('attempt-' + id)?.focus();
+  }
+
+  hasAttempt(run: Run, id: string): boolean {
+    return run.attempts.some(attempt => attempt.id === id);
+  }
+
   usd(value: string): string {
     const n = BigInt(value);
     return `${n / 1000000n}.${(n % 1000000n).toString().padStart(6, '0')}`;
@@ -369,7 +425,13 @@ export class ExecutionRunComponent {
                 BigInt(d.sourceRevision) > 9223372036854775807n ||
                 typeof d.createdAt !== 'string' ||
                 !Number.isFinite(Date.parse(d.createdAt)) ||
-                typeof d.handedOff !== 'boolean',
+                typeof d.handedOff !== 'boolean' ||
+                ((d.attemptId ?? null) !== null && !uuid(d.attemptId ?? '')) ||
+                ((d.modelId ?? null) !== null &&
+                  (typeof d.modelId !== 'string' ||
+                    !/^[A-Za-z0-9._:-]{1,256}$/.test(d.modelId))) ||
+                ((d.attemptId ?? null) === null) !==
+                  ((d.modelId ?? null) === null),
             ))) ||
         (data.accounting !== undefined &&
           (!data.accounting ||
@@ -431,6 +493,9 @@ export class ExecutionRunComponent {
               'CANCELLED',
               'UNKNOWN',
             ].includes(a.status) &&
+            ((a.reconciledAt ?? null) === null ||
+              (typeof a.reconciledAt === 'string' &&
+                Number.isFinite(Date.parse(a.reconciledAt)))) &&
             (i === 0 || a.number < data.attempts[i - 1].number),
         ) ||
         new Set(data.attempts.map(a => a.id)).size !== data.attempts.length

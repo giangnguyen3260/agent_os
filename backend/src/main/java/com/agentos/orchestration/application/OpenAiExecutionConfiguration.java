@@ -2,6 +2,7 @@ package com.agentos.orchestration.application;
 
 import com.agentos.model.infrastructure.OpenAiTextTransport;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -9,6 +10,8 @@ import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -44,13 +47,19 @@ class OpenAiExecutionConfiguration {
     if (!env.getProperty("agentos.provider-model-discovery.http-enabled", Boolean.class, false)
         || !env.getProperty("agentos.execution.lease-expiry.enabled", Boolean.class, true))
       throw new IllegalArgumentException("OpenAI runtime requires model grants and lease expiry");
-    var settings =
+    var settings = new ArrayList<OpenAiExecutionFlow.Settings>();
+    settings.add(
         new OpenAiExecutionFlow.Settings(
             env.getRequiredProperty("agentos.execution.openai.model"),
             required(env, "max-output-tokens").intValueExact(),
             required(env, "input-rate-microusd-per-million").longValueExact(),
             required(env, "output-rate-microusd-per-million").longValueExact(),
-            required(env, "maximum-microusd").longValueExact());
+            required(env, "maximum-microusd").longValueExact()));
+    Binder.get(env)
+        .bind(
+            "agentos.execution.openai.additional-models",
+            Bindable.listOf(OpenAiExecutionFlow.Settings.class))
+        .ifBound(settings::addAll);
     var flow =
         new OpenAiExecutionFlow(
             jdbc,
@@ -95,7 +104,7 @@ class OpenAiExecutionConfiguration {
               flow.poll();
             } catch (RuntimeException failure) {
               org.slf4j.LoggerFactory.getLogger(Poller.class)
-                  .warn("OpenAI worker poll unavailable; later polling will continue");
+                  .warn("OpenAI worker poll unavailable; later polling will" + " continue");
             }
           },
           1000,

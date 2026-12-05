@@ -172,6 +172,7 @@ test.describe('trace explorer independent QC', () => {
       `/workspace/${f.org}/teams/${id(1,f.n*100+1)}/missions/${f.mission}/tasks/${f.task}`);
     await expect(selected.getByRole('link', {name: 'Mở Mission', exact: true})).toHaveAttribute('href',
       `/workspace/${f.org}/teams/${id(1,f.n*100+1)}/missions/${f.mission}/workspace`);
+    await expect(selected.getByRole('link', {name: 'Xem Run và chi phí của Task'})).toHaveCount(0);
     await capture(p, info, 'selected');
     await selected.getByRole('link', {name: 'Mở task', exact: true}).click();
     await expect(p).toHaveURL(new RegExp(`/tasks/${f.task}$`));
@@ -193,6 +194,16 @@ test.describe('trace explorer independent QC', () => {
       await expect(p.getByRole('dialog')).not.toBeVisible();
       await expect(menu).toBeFocused();
     }
+  });
+
+  test('admin Trace links to the scoped Task Run', async ({page: p}, info) => {
+    const f = fixture(info), data = await login(p, f);
+    await select(p, f, data.items[0]);
+    const link = hook(p, 'selected').getByRole('link', {name: 'Xem Run và chi phí của Task'});
+    const runPath = `/workspace/${f.org}/teams/${id(1,f.n*100+1)}/missions/${f.mission}/tasks/${f.task}/run`;
+    await expect(link).toHaveAttribute('href', runPath);
+    await link.click();
+    await expect(p).toHaveURL(new RegExp(runPath + '$'));
   });
 
   test('TE03 filtered: literal labels, intersecting scopes, draft validation and reset', async ({page: p}, info) => {

@@ -82,6 +82,31 @@ test.beforeEach(async ({page}) => {
     return route.fulfill({json: {data}});
   });
 });
+test('Agent Tool proposal leaves approval to the next explicitly reviewed Run', async ({page}) => {
+  await page.route('**/review/output?*', route =>
+    route.fulfill({
+      json: {
+        data: {
+          ...review,
+          content: 'AGENTOS_TOOL_PROPOSAL:text.metrics@1',
+          proposedTool: 'text.metrics',
+        },
+      },
+    }),
+  );
+  await page.goto(path);
+  await expect(page.getByText(/Agent đề xuất đo số byte UTF-8/)).toBeVisible();
+  expect(decisions).toHaveLength(0);
+  await page.getByLabel('Lý do yêu cầu làm lại').fill('Xem xét đề xuất text.metrics');
+  await page.getByRole('button', {name: 'Yêu cầu làm lại', exact: true}).click();
+  await page.getByRole('button', {name: 'Xác nhận', exact: true}).click();
+  await expect(page.getByRole('link', {name: /Xem nội dung và quyền/})).toHaveAttribute(
+    'href',
+    `/workspace/${org}/execution-runs/${run}/text-tool-approval`,
+  );
+  expect(decisions).toHaveLength(1);
+  expect(decisions[0].decision).toBe('REWORK');
+});
 test('reads escaped output and confirms the exact accepted version', async ({
   page,
 }) => {

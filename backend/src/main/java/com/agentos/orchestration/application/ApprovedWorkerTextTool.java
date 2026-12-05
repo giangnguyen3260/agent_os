@@ -53,6 +53,29 @@ public class ApprovedWorkerTextTool {
     return current(org, run);
   }
 
+  boolean canPropose(UUID org, UUID team, UUID mission, UUID agent, String text) {
+    return validInput(text)
+        && jdbc.queryForObject(
+                """
+                select count(*) from text_tool_grants
+                where organization_id=? and team_id=? and mission_id=? and agent_id=?
+                  and tool_version=1 and revoked_at is null and expires_at>current_timestamp
+                """,
+                Long.class,
+                org,
+                team,
+                mission,
+                agent)
+            == 1;
+  }
+
+  private static boolean validInput(String text) {
+    return text != null
+        && text.length() <= 8192
+        && StandardCharsets.UTF_8.newEncoder().canEncode(text)
+        && text.getBytes(StandardCharsets.UTF_8).length <= 8192;
+  }
+
   private Preview current(UUID org, UUID run) {
     var revisions =
         jdbc.queryForList(
@@ -77,11 +100,7 @@ public class ApprovedWorkerTextTool {
             claims.now());
     if (rows.size() != 1) throw new TextToolGrantService.Conflict();
     String text = (String) rows.getFirst()[0];
-    if (text == null
-        || text.length() > 8192
-        || !StandardCharsets.UTF_8.newEncoder().canEncode(text)
-        || text.getBytes(StandardCharsets.UTF_8).length > 8192)
-      throw new TextToolGrantService.Conflict();
+    if (!validInput(text)) throw new TextToolGrantService.Conflict();
     UUID grant = (UUID) rows.getFirst()[1];
     String sha = TextToolGrantService.hash(text);
     return new Preview(
@@ -159,10 +178,7 @@ public class ApprovedWorkerTextTool {
     var p = rows.getFirst();
     String text = p.text();
     if (rows.size() != 1
-        || text == null
-        || text.length() > 8192
-        || !StandardCharsets.UTF_8.newEncoder().canEncode(text)
-        || text.getBytes(StandardCharsets.UTF_8).length > 8192
+        || !validInput(text)
         || !TextToolGrantService.hash(text).equals(p.inputSha256())
         || !TextToolGrantService.hash(
                 "worker.text.metrics@1|"

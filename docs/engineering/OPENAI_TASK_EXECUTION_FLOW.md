@@ -28,7 +28,15 @@ agentos:
       input-rate-microusd-per-million: "<positive-integer>"
       output-rate-microusd-per-million: "<positive-integer>"
       maximum-microusd: "<positive-cap-at-least-reservation>"
+      additional-models:
+        - model: "<another-installer-allowlisted-chat-model>"
+          output-tokens: 256
+          input-rate: "<positive-microusd-per-million>"
+          output-rate: "<positive-microusd-per-million>"
+          maximum-microusd: "<positive-cap-at-least-reservation>"
 ```
+
+Each Agent uses its current model binding and grant. The execution allowlist supplies the token ceiling, rates and cap for that model. A model may appear only once in the primary and additional settings combined.
 
 The reservation is ceil((17408 × input rate + output ceiling × output rate) / 1000000). Four active budget buckets and capacity policies (ORGANIZATION, TEAM, AGENT, MISSION) must exist. They are enforced at worker admission; absence does not authorize a provider call. `poll-enabled` defaults true; disabling it queues Starts without automatically executing them and is intended for controlled test/maintenance environments. Credential metadata lookups use the managed Vault runtime's dedicated writer datasource and transaction proxy. The restricted Provider List reader receives no SELECT on `provider_credential_versions`; the enabled-runtime browser gate asserts that separation. Credentials come only from the exact tenant/connection/revision in Vault. No raw key or endpoint is accepted from an API caller.
 

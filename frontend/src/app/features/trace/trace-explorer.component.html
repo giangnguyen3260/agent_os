@@ -245,6 +245,23 @@
                     ]"
                     >Mở task</a
                   >
+                  @if (context()?.role === 'ADMIN') {
+                    <a
+                      class="button secondary"
+                      [routerLink]="[
+                        '/workspace',
+                        id,
+                        'teams',
+                        team.id,
+                        'missions',
+                        event.mission.id,
+                        'tasks',
+                        task.id,
+                        'run',
+                      ]"
+                      >Xem Run và chi phí của Task</a
+                    >
+                  }
                 }
               </div>
             }

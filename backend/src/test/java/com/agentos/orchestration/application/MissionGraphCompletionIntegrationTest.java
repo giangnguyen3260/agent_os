@@ -1329,6 +1329,25 @@ class MissionGraphCompletionIntegrationTest {
   }
 
   @Test
+  void toolProposalAvailabilityRequiresScopedGrantAndBoundedTaskDescription() {
+    var s = fixture();
+    assertThat(workerTools.canPropose(s.org(), s.team(), s.mission(), s.agent(), "Input"))
+        .isFalse();
+    grantTool(s);
+    assertThat(workerTools.canPropose(s.org(), s.team(), s.mission(), s.agent(), "Input")).isTrue();
+    assertThat(workerTools.canPropose(s.org(), s.team(), s.mission(), s.agent(), "é".repeat(4097)))
+        .isFalse();
+    assertThat(workerTools.canPropose(UUID.randomUUID(), s.team(), s.mission(), s.agent(), "Input"))
+        .isFalse();
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from worker_text_tool_approvals where organization_id=?",
+                Long.class,
+                s.org()))
+        .isZero();
+  }
+
+  @Test
   void workerToolApprovalRequiresStrictHumanCommandAndCsrf() throws Exception {
     var s = fixture();
     UUID task = task(s);

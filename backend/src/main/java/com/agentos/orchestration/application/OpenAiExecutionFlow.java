@@ -11,9 +11,12 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import org.springframework.dao.TransientDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -129,7 +132,7 @@ public final class OpenAiExecutionFlow {
   private final ProviderConnectionService connections;
   private final CredentialBoundary credentials;
   private final OpenAiTextTransport transport;
-  private final Settings settings;
+  private final Map<String, Settings> modelSettings;
   private final Clock clock;
   private final UUID worker = UUID.randomUUID();
 
@@ -150,6 +153,42 @@ public final class OpenAiExecutionFlow {
       OpenAiTextTransport transport,
       Settings settings,
       Clock clock) {
+    this(
+        jdbc,
+        manager,
+        starts,
+        dispatch,
+        claims,
+        budgets,
+        models,
+        reconciliations,
+        outputs,
+        reviews,
+        authority,
+        connections,
+        credentials,
+        transport,
+        List.of(settings),
+        clock);
+  }
+
+  OpenAiExecutionFlow(
+      JdbcTemplate jdbc,
+      PlatformTransactionManager manager,
+      ExecutionStartService starts,
+      ExecutionDispatchClaimService dispatch,
+      ExecutionClaimStore claims,
+      ExecutionBudgetStore budgets,
+      ExecutionModelAuthorizationStore models,
+      ExecutionAttemptReconciliationStore reconciliations,
+      ExecutionOutputContentStore outputs,
+      ExecutionRunReviewStore reviews,
+      ExecutionReviewDecisionStore authority,
+      ProviderConnectionService connections,
+      CredentialBoundary credentials,
+      OpenAiTextTransport transport,
+      List<Settings> settings,
+      Clock clock) {
     this.jdbc = jdbc;
     this.tx = new TransactionTemplate(manager);
     this.starts = starts;
@@ -164,7 +203,13 @@ public final class OpenAiExecutionFlow {
     this.connections = connections;
     this.credentials = credentials;
     this.transport = transport;
-    this.settings = settings;
+    if (settings.isEmpty()) throw new IllegalArgumentException("OpenAI execution requires a model");
+    var byModel = new HashMap<String, Settings>();
+    for (var model : settings) {
+      if (byModel.putIfAbsent(model.model(), model) != null)
+        throw new IllegalArgumentException("Duplicate OpenAI execution model");
+    }
+    this.modelSettings = Map.copyOf(byModel);
     this.clock = clock;
     tx.setTimeout(10);
   }
@@ -183,6 +228,7 @@ public final class OpenAiExecutionFlow {
                   rev)
               .isEmpty()) throw unavailable();
           var p = prepare(org, run);
+          var settings = requireSettings(p.model());
           return new Preflight(
               run,
               Long.toString(rev),
@@ -191,7 +237,7 @@ public final class OpenAiExecutionFlow {
               new String(p.body(), StandardCharsets.UTF_8),
               p.model(),
               settings.outputTokens(),
-              Long.toString(reservation()),
+              Long.toString(reservation(settings)),
               new WorkerToolSelection(jdbc).bind(org, run, rev, fingerprint(rev, p)),
               p.context() == null ? null : p.context().sha256(),
               p.context() == null ? 0 : p.context().count(),
@@ -208,8 +254,8 @@ public final class OpenAiExecutionFlow {
           authority.requireAdmin(org, actor, true);
           var old =
               jdbc.queryForList(
-                  "select id from execution_start_dispatch where organization_id=? and actor_id=?"
-                      + " and idempotency_key=?",
+                  "select id from execution_start_dispatch where"
+                      + " organization_id=? and actor_id=? and idempotency_key=?",
                   UUID.class,
                   org,
                   actor.id(),
@@ -217,13 +263,14 @@ public final class OpenAiExecutionFlow {
           if (!old.isEmpty()) {
             var hashes =
                 jdbc.queryForList(
-                    "select preflight_sha256 from execution_openai_requests where dispatch_id=?",
+                    "select preflight_sha256 from execution_openai_requests"
+                        + " where dispatch_id=?",
                     String.class,
                     old.getFirst());
             if (hashes.size() != 1 || !hashes.getFirst().equals(fingerprint)) throw unavailable();
             String storedSha =
                 jdbc.queryForObject(
-                    "select request_sha256 from execution_openai_requests where dispatch_id=?",
+                    "select request_sha256 from execution_openai_requests where" + " dispatch_id=?",
                     String.class,
                     old.getFirst());
             ExecutionDependencyContextStore.storedDigest(jdbc, org, run, old.getFirst(), storedSha);
@@ -231,6 +278,7 @@ public final class OpenAiExecutionFlow {
             return new Started(receipt.dispatchId(), run, Long.toString(revision));
           }
           var p = prepare(org, run);
+          var settings = requireSettings(p.model());
           if (fingerprint == null
               || !fingerprint.equals(
                   new WorkerToolSelection(jdbc).bind(org, run, revision, fingerprint(revision, p))))
@@ -249,7 +297,7 @@ values(?,?,?,?,?,?,?,?,?,?,?)
               p.sha(),
               fingerprint,
               settings.outputTokens(),
-              reservation(),
+              reservation(settings),
               settings.inputRate(),
               settings.outputRate());
           new ExecutionDependencyContextStore(jdbc, dependencyContextEnabled)
@@ -294,6 +342,7 @@ from execution_runs where organization_id=? and id=?
         s -> {
           authority.requireAdmin(org, actor, true);
           var p = prepareTask(org, team, mission, task);
+          var settings = requireSettings(p.model().model());
           return new TaskPreflight(
               task,
               "0",
@@ -302,7 +351,7 @@ from execution_runs where organization_id=? and id=?
               new String(p.model().body(), StandardCharsets.UTF_8),
               p.model().model(),
               settings.outputTokens(),
-              Long.toString(reservation()),
+              Long.toString(reservation(settings)),
               p.fingerprint());
         });
   }
@@ -349,11 +398,13 @@ where d.organization_id=? and d.actor_id=? and d.idempotency_key=?
           }
           var p = prepareTask(org, team, mission, task);
           if (!p.fingerprint().equals(fingerprint)) throw unavailable();
-          // Explicit single-task acceptance, never an AI-generated plan or a hidden GET-side write.
+          // Explicit single-task acceptance, never an AI-generated plan or a hidden
+          // GET-side write.
           long plan =
               jdbc.queryForObject(
-                  "select coalesce(max(plan_revision),0)+1 from accepted_mission_plans where"
-                      + " organization_id=? and team_id=? and mission_id=?",
+                  "select coalesce(max(plan_revision),0)+1 from"
+                      + " accepted_mission_plans where organization_id=? and"
+                      + " team_id=? and mission_id=?",
                   Long.class,
                   org,
                   team,
@@ -381,8 +432,8 @@ where d.organization_id=? and d.actor_id=? and d.idempotency_key=?
               p.ownership(),
               p.dependency());
           if (jdbc.queryForList(
-                  "select revision from mission_execution_controls where organization_id=? and"
-                      + " team_id=? and mission_id=?",
+                  "select revision from mission_execution_controls where"
+                      + " organization_id=? and team_id=? and mission_id=?",
                   Long.class,
                   org,
                   team,
@@ -401,14 +452,18 @@ where d.organization_id=? and d.actor_id=? and d.idempotency_key=?
               mission,
               task,
               plan);
-          // Reuse the standard Run admission and body storage; persist the exact task preflight for
+          // Reuse the standard Run admission and body storage; persist the exact task
+          // preflight for
           // replay.
           var prepared = prepare(org, run);
-          if ((memoryContextEnabled || knowledgeContextEnabled || skillContextEnabled)
+          if ((memoryContextEnabled
+                  || knowledgeContextEnabled
+                  || skillContextEnabled
+                  || approvedTools != null)
               && !prepared.sha().equals(p.model().sha())) throw unavailable();
           var started = start(org, run, 0, key, fingerprint(0, prepared), actor);
           jdbc.update(
-              "update execution_openai_requests set preflight_sha256=? where dispatch_id=?",
+              "update execution_openai_requests set preflight_sha256=? where" + " dispatch_id=?",
               fingerprint,
               started.dispatchId());
           return started;
@@ -438,10 +493,9 @@ where exists(select 1 from organizations o where o.id=t.organization_id and o.st
             (rs, n) -> {
               UUID owner = rs.getObject(1, UUID.class), connection = rs.getObject(5, UUID.class);
               String model = rs.getString(7);
-              if (!settings.model().equals(model)
-                  || !models.configurationGranted(org, owner, connection, model))
-                throw unavailable();
-              requireBudget(org, team, mission, owner);
+              var settings = requireSettings(model);
+              if (!models.configurationGranted(org, owner, connection, model)) throw unavailable();
+              requireBudget(org, team, mission, owner, settings);
               byte[] body =
                   OpenAiTextTransport.prepare(
                       new ModelRequest(
@@ -461,7 +515,8 @@ where exists(select 1 from organizations o where o.id=t.organization_id and o.st
                               null,
                               memory(org, team, mission, task, owner),
                               knowledge(org, team, mission),
-                              skills(org, owner)),
+                              skills(org, owner),
+                              canProposeTextTool(org, team, mission, owner, rs.getString(9))),
                           settings.outputTokens()));
               var p = new Prepared(owner, connection, rs.getLong(6), model, body, sha(body), null);
               String hash =
@@ -501,7 +556,8 @@ where exists(select 1 from organizations o where o.id=t.organization_id and o.st
         jdbc.query(
             """
 select b.connection_id,c.credential_revision,b.model_id,p.owner_agent_id,r.mission_id,r.task_id,
-  t.title,t.description,t.acceptance_criteria,g.responsibilities,g.output_format,r.team_id
+  t.title,t.description,t.acceptance_criteria,g.responsibilities,g.output_format,r.team_id,
+  (r.revision=0 and coalesce(r.max_reworks,0)>0)
 from execution_runs r
 join accepted_mission_plan_tasks p on p.organization_id=r.organization_id and p.team_id=r.team_id and p.mission_id=r.mission_id and p.plan_revision=r.plan_revision and p.task_id=r.task_id
 join tasks t on t.id=r.task_id
@@ -512,6 +568,7 @@ where r.organization_id=? and r.id=?
 """,
             (rs, n) -> {
               UUID team = rs.getObject(12, UUID.class);
+              var settings = requireSettings(rs.getString(3));
               var request =
                   new ModelRequest(
                       org,
@@ -535,13 +592,19 @@ where r.organization_id=? and r.id=?
                               rs.getObject(6, UUID.class),
                               rs.getObject(4, UUID.class)),
                           knowledge(org, team, rs.getObject(5, UUID.class)),
-                          skills(org, rs.getObject(4, UUID.class))),
+                          skills(org, rs.getObject(4, UUID.class)),
+                          rs.getBoolean(13)
+                              && canProposeTextTool(
+                                  org,
+                                  team,
+                                  rs.getObject(5, UUID.class),
+                                  rs.getObject(4, UUID.class),
+                                  rs.getString(8))),
                       settings.outputTokens());
-              if (!settings.model().equals(request.model())) throw unavailable();
               if (!models.configurationGranted(
                   org, request.agentId(), request.providerId(), request.model()))
                 throw unavailable();
-              requireBudget(org, team, request.missionId(), request.agentId());
+              requireBudget(org, team, request.missionId(), request.agentId(), settings);
               byte[] body = OpenAiTextTransport.prepare(request);
               return new Prepared(
                   request.agentId(),
@@ -574,6 +637,10 @@ where r.organization_id=? and r.id=?
     return skillContextEnabled ? ExecutionSkillContext.capture(jdbc, org, agent) : null;
   }
 
+  private boolean canProposeTextTool(UUID org, UUID team, UUID mission, UUID agent, String text) {
+    return approvedTools != null && approvedTools.canPropose(org, team, mission, agent, text);
+  }
+
   private List<ModelMessage> messages(
       String responsibilities,
       String format,
@@ -583,7 +650,8 @@ where r.organization_id=? and r.id=?
       ExecutionDependencyContextStore.Captured context,
       String memory,
       String knowledge,
-      String skills) {
+      String skills,
+      boolean textToolProposalAvailable) {
     var messages = new java.util.ArrayList<ModelMessage>();
     String system = responsibilities + "\nOutput format: " + format;
     if (skills != null) system += "\n" + skills;
@@ -591,6 +659,7 @@ where r.organization_id=? and r.id=?
     if (knowledge != null) system += "\n" + ExecutionKnowledgeContext.INSTRUCTION;
     if (context != null && context.count() > 0)
       system += "\n" + ExecutionDependencyContextStore.INSTRUCTION;
+    if (textToolProposalAvailable) system += "\n" + TextToolProposal.INSTRUCTION;
     messages.add(new ModelMessage("system", system));
     if (context != null && context.count() > 0)
       messages.add(new ModelMessage("user", context.json()));
@@ -607,7 +676,7 @@ where r.organization_id=? and r.id=?
     return List.copyOf(messages);
   }
 
-  private void requireBudget(UUID org, UUID team, UUID mission, UUID owner) {
+  private void requireBudget(UUID org, UUID team, UUID mission, UUID owner, Settings settings) {
     var rows =
         jdbc.query(
             """
@@ -638,7 +707,7 @@ where b.organization_id=? and b.opens_at<=current_timestamp and b.closes_at>curr
           BigInteger.valueOf((Long) row[1])
               .subtract(BigInteger.valueOf((Long) row[2]))
               .subtract(BigInteger.valueOf((Long) row[3]));
-      if (available.compareTo(BigInteger.valueOf(reservation())) < 0
+      if (available.compareTo(BigInteger.valueOf(reservation(settings))) < 0
           || (Integer) row[4] < 1
           || (Integer) row[5] < 1
           || (Integer) row[6] < 1) throw unavailable();
@@ -656,11 +725,19 @@ where b.organization_id=? and b.opens_at<=current_timestamp and b.closes_at>curr
     return rows.getFirst();
   }
 
-  private long reservation() {
+  private static long reservation(Settings settings) {
     return cost(17408, settings.outputTokens(), settings.inputRate(), settings.outputRate());
   }
 
+  private Settings requireSettings(String model) {
+    if (model == null) throw unavailable();
+    var settings = modelSettings.get(model);
+    if (settings == null) throw unavailable();
+    return settings;
+  }
+
   private String fingerprint(long revision, Prepared p) {
+    var settings = requireSettings(p.model());
     return sha(
         (revision
                 + ":"
@@ -674,7 +751,7 @@ where b.organization_id=? and b.opens_at<=current_timestamp and b.closes_at>curr
                 + ":"
                 + settings.outputRate()
                 + ":"
-                + reservation()
+                + reservation(settings)
                 + (p.context() == null ? "" : ":" + p.context().sha256()))
             .getBytes(StandardCharsets.UTF_8));
   }
@@ -707,7 +784,8 @@ where d.state='QUEUED' order by d.created_at,d.id limit 1
                     rs.getLong(14)));
     if (jobs.isEmpty()) return;
     Job job = jobs.getFirst();
-    if (!settings.model().equals(job.model())
+    var settings = modelSettings.get(job.model());
+    if (settings == null
         || job.inputRate() != settings.inputRate()
         || job.outputRate() != settings.outputRate()
         || job.maxOutput() > settings.outputTokens()
@@ -738,12 +816,13 @@ where d.state='QUEUED' order by d.created_at,d.id limit 1
           tx.execute(
               s ->
                   jdbc.queryForObject(
-                      "select count(*)>0 from worker_text_tool_approvals where run_id=? and"
-                          + " source_revision=?",
+                      "select count(*)>0 from worker_text_tool_approvals"
+                          + " where run_id=? and source_revision=?",
                       Boolean.class,
                       job.run(),
                       jdbc.queryForObject(
-                          "select source_run_revision from execution_start_dispatch where id=?",
+                          "select source_run_revision from"
+                              + " execution_start_dispatch where id=?",
                           Long.class,
                           job.dispatch()))))) throw unavailable();
       var actor = new HumanIdentity(job.actor(), "", "", job.actorVersion());
@@ -784,7 +863,12 @@ where d.state='QUEUED' order by d.created_at,d.id limit 1
                 transport.execute(exact, key, clock.instant().plusSeconds(30), job.maxOutput());
           });
       if (result[0] == null) throw unavailable();
-      finish(job, token, result[0]);
+      try {
+        finish(job, token, result[0]);
+      } catch (TransientDataAccessException firstFailure) {
+        // Retry publication with the received response while the claim is still current.
+        finish(job, token, result[0]);
+      }
     } catch (RuntimeException failure) {
       uncertain(job, token, handedOff[0]);
     }
@@ -797,23 +881,26 @@ where d.state='QUEUED' order by d.created_at,d.id limit 1
             jdbc.queryForList(
                 "select id from organizations where id=? for update", UUID.class, job.org());
             if (jdbc.queryForObject(
-                    "select count(*) from mission_execution_controls c join execution_runs r on"
-                        + " r.organization_id=c.organization_id and r.team_id=c.team_id and"
-                        + " r.mission_id=c.mission_id where r.organization_id=? and r.id=? and"
+                    "select count(*) from mission_execution_controls c join"
+                        + " execution_runs r on"
+                        + " r.organization_id=c.organization_id and"
+                        + " r.team_id=c.team_id and r.mission_id=c.mission_id"
+                        + " where r.organization_id=? and r.id=? and"
                         + " c.state='PAUSE_REQUESTED'",
                     Long.class,
                     job.org(),
                     job.run())
                 > 0) return;
             if (jdbc.update(
-                    "update execution_start_dispatch set state='FINISHED' where id=? and"
-                        + " state='QUEUED'",
+                    "update execution_start_dispatch set state='FINISHED' where"
+                        + " id=? and state='QUEUED'",
                     job.dispatch())
                 == 1)
               jdbc.update(
-                  "update execution_runs set revision=revision+1 where id=? and status='CREATED'"
-                      + " and revision=(select source_run_revision from execution_start_dispatch"
-                      + " where id=?) and revision<9223372036854775807",
+                  "update execution_runs set revision=revision+1 where id=? and"
+                      + " status='CREATED' and revision=(select"
+                      + " source_run_revision from execution_start_dispatch where"
+                      + " id=?) and revision<9223372036854775807",
                   job.run(),
                   job.dispatch());
           });
@@ -865,8 +952,8 @@ where d.state='QUEUED' order by d.created_at,d.id limit 1
                     .releaseUnsent(token, job.dispatch())) return;
             if (sent) budgets.markUnknown(job.org(), job.run(), job.dispatch());
             else if (!jdbc.queryForList(
-                    "select action_id from execution_budget_reservations where run_id=? and"
-                        + " action_id=?",
+                    "select action_id from execution_budget_reservations where"
+                        + " run_id=? and action_id=?",
                     UUID.class,
                     job.run(),
                     job.dispatch())
@@ -896,14 +983,14 @@ where d.state='QUEUED' order by d.created_at,d.id limit 1
   private void block(Job job, ExecutionClaimStore.Token token, boolean unknown) {
     claims.invalidate(token);
     jdbc.update(
-        "update execution_attempts set status=?,outcome_slot=case when ? then 0 else attempt_number"
-            + " end where id=?",
+        "update execution_attempts set status=?,outcome_slot=case when ? then 0 else"
+            + " attempt_number end where id=?",
         unknown ? "UNKNOWN" : "FAILED",
         unknown,
         token.attempt());
     jdbc.update(
-        "update execution_runs set status='BLOCKED',wait_reason=null,revision=revision+1 where"
-            + " id=?",
+        "update execution_runs set status='BLOCKED',wait_reason=null,revision=revision+1"
+            + " where id=?",
         job.run());
     jdbc.update(
         "update tasks set"
