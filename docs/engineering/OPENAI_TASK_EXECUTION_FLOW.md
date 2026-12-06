@@ -12,6 +12,8 @@ Successful usage accounting, reconciliation evidence, output integrity, Task/Run
 
 The reviewer opens the Run, reads the exact output and confirms ACCEPT or reasoned REWORK. New single-task Starts allow at most one rework. REWORK returns Run to CREATED and Task to READY; a separate explicit Start performs the next attempt. ACCEPT completes Task/Run; it does not declare the whole Mission complete.
 
+OpenAI requests carry the Start dispatch UUID as `X-Client-Request-Id`. For requests sent with this version, operators can use the dispatch UUID from Run history when requesting provider-side lookup after a timeout. Keep the attempt and reservation unresolved until verified evidence is available.
+
 Post-delivery uncertainty keeps an UNKNOWN Attempt/budget and BLOCKED Run with OUTCOME_UNKNOWN. It never automatically resends. Pre-send failures release known-unused reservation and leave a visible failed/blocked attempt. A worker crash leaves a fenced lease for the existing expiry sweeper to resolve; claimed dispatches are not automatically recycled. There is no public arbitrary evidence/reconciliation ingress. Operator reconciliation UI and automatic recovery are outside this first flow.
 
 ## Opt-in deployment

@@ -679,6 +679,7 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
         com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
     var calls = new java.util.concurrent.atomic.AtomicInteger();
     var malformed = new java.util.concurrent.atomic.AtomicBoolean();
+    var receivedRequestId = new java.util.concurrent.atomic.AtomicReference<String>();
     var blockProviderResponse = new java.util.concurrent.atomic.AtomicBoolean();
     var requestArrived = new CountDownLatch(1);
     var releaseResponse = new CountDownLatch(1);
@@ -686,6 +687,7 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
         "/completion",
         exchange -> {
           int ordinal = calls.incrementAndGet();
+          receivedRequestId.set(exchange.getRequestHeaders().getFirst("X-Client-Request-Id"));
           byte[] sentBody = exchange.getRequestBody().readAllBytes();
           assertThat(
                   jdbc.queryForObject(
@@ -1202,6 +1204,7 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
       flow.poll();
       flow.poll();
       assertThat(calls.get()).isEqualTo(4);
+      assertThat(receivedRequestId.get()).isEqualTo(unknown.dispatchId().toString());
       assertThat(
               jdbc.queryForObject(
                   "select state from execution_start_dispatch where id=?",

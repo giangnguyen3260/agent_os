@@ -866,7 +866,8 @@ where d.state='QUEUED' order by d.created_at,d.id limit 1
             byte[] exact = new byte[handoff.body().remaining()];
             handoff.body().get(exact);
             result[0] =
-                transport.execute(exact, key, clock.instant().plusSeconds(30), job.maxOutput());
+                transport.execute(
+                    exact, key, clock.instant().plusSeconds(30), job.maxOutput(), job.dispatch());
           });
       if (result[0] == null) throw unavailable();
       try {

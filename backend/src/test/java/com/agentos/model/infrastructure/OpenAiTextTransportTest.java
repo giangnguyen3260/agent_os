@@ -61,7 +61,8 @@ class OpenAiTextTransportTest {
               body,
               "disposable-key".getBytes(StandardCharsets.US_ASCII),
               Instant.now().plusSeconds(5),
-              100);
+              100,
+              UUID.randomUUID());
       assertThat(result.content()).isEqualTo("Verified output");
       assertThat(result.inputTokens()).isEqualTo(10);
       assertThat(result.outputTokens()).isEqualTo(3);
@@ -152,7 +153,8 @@ class OpenAiTextTransportTest {
                       OpenAiTextTransport.prepare(request()),
                       "disposable-key".getBytes(StandardCharsets.US_ASCII),
                       Instant.now().plusSeconds(5),
-                      100))
+                      100,
+                      UUID.randomUUID()))
           .isInstanceOf(OpenAiTextTransport.Unknown.class);
       assertThat(calls.get()).isEqualTo(1);
     } finally {
