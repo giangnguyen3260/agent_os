@@ -516,7 +516,8 @@ where exists(select 1 from organizations o where o.id=t.organization_id and o.st
                               memory(org, team, mission, task, owner),
                               knowledge(org, team, mission),
                               skills(org, owner),
-                              canProposeTextTool(org, team, mission, owner, rs.getString(9))),
+                              canProposeTextTool(org, team, mission, owner, rs.getString(9)),
+                              null),
                           settings.outputTokens()));
               var p = new Prepared(owner, connection, rs.getLong(6), model, body, sha(body), null);
               String hash =
@@ -557,7 +558,7 @@ where exists(select 1 from organizations o where o.id=t.organization_id and o.st
             """
 select b.connection_id,c.credential_revision,b.model_id,p.owner_agent_id,r.mission_id,r.task_id,
   t.title,t.description,t.acceptance_criteria,g.responsibilities,g.output_format,r.team_id,
-  (r.revision=0 and coalesce(r.max_reworks,0)>0)
+  (r.revision=0 and coalesce(r.max_reworks,0)>0),r.revision
 from execution_runs r
 join accepted_mission_plan_tasks p on p.organization_id=r.organization_id and p.team_id=r.team_id and p.mission_id=r.mission_id and p.plan_revision=r.plan_revision and p.task_id=r.task_id
 join tasks t on t.id=r.task_id
@@ -599,7 +600,10 @@ where r.organization_id=? and r.id=?
                                   team,
                                   rs.getObject(5, UUID.class),
                                   rs.getObject(4, UUID.class),
-                                  rs.getString(8))),
+                                  rs.getString(8)),
+                          approvedTools == null
+                              ? null
+                              : approvedTools.approvedModelContext(org, run, rs.getLong(14))),
                       settings.outputTokens());
               if (!models.configurationGranted(
                   org, request.agentId(), request.providerId(), request.model()))
@@ -651,7 +655,8 @@ where r.organization_id=? and r.id=?
       String memory,
       String knowledge,
       String skills,
-      boolean textToolProposalAvailable) {
+      boolean textToolProposalAvailable,
+      String approvedToolContext) {
     var messages = new java.util.ArrayList<ModelMessage>();
     String system = responsibilities + "\nOutput format: " + format;
     if (skills != null) system += "\n" + skills;
@@ -659,7 +664,8 @@ where r.organization_id=? and r.id=?
     if (knowledge != null) system += "\n" + ExecutionKnowledgeContext.INSTRUCTION;
     if (context != null && context.count() > 0)
       system += "\n" + ExecutionDependencyContextStore.INSTRUCTION;
-    if (textToolProposalAvailable) system += "\n" + TextToolProposal.INSTRUCTION;
+    if (approvedToolContext != null) system += "\n" + approvedToolContext;
+    else if (textToolProposalAvailable) system += "\n" + TextToolProposal.INSTRUCTION;
     messages.add(new ModelMessage("system", system));
     if (context != null && context.count() > 0)
       messages.add(new ModelMessage("user", context.json()));

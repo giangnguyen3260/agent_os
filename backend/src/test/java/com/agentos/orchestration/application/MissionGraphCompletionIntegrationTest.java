@@ -1400,7 +1400,13 @@ class MissionGraphCompletionIntegrationTest {
     grantTool(s);
     UUID run = run(s, task), key = UUID.randomUUID();
     var p = workerTools.preview(s.org(), run, s.human());
+    long revision = Long.parseLong(p.revision());
+    assertThat(workerTools.approvedModelContext(s.org(), run, revision)).isNull();
     workerTools.approve(s.org(), run, s.human(), key, p.fingerprint());
+    assertThat(workerTools.approvedModelContext(s.org(), run, revision))
+        .contains("text.metrics v1", "Unicode code points=", "lines=");
+    assertThat(workerTools.approvedModelContext(s.org(), run, revision + 1)).isNull();
+    assertThat(workerTools.approvedModelContext(UUID.randomUUID(), run, revision)).isNull();
     jdbc.update("update execution_runs set status='RUNNING',revision=revision+1 where id=?", run);
     var c = toolGrants.current(toolScope(s), s.human());
     toolGrants.apply(
@@ -1413,6 +1419,8 @@ class MissionGraphCompletionIntegrationTest {
     assertThat(workerTools.receipt(s.org(), run, s.human(), UUID.randomUUID())).isNull();
     assertThat(workerTools.receipt(s.org(), UUID.randomUUID(), s.human(), key)).isNull();
     jdbc.update("update worker_text_tool_approvals set input_text='tampered' where run_id=?", run);
+    assertThatThrownBy(() -> workerTools.approvedModelContext(s.org(), run, revision))
+        .isInstanceOf(TextToolGrantService.Conflict.class);
     assertThatThrownBy(() -> workerTools.receipt(s.org(), run, s.human(), key))
         .isInstanceOf(TextToolGrantService.Conflict.class);
     jdbc.update(

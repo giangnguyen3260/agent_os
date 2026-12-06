@@ -69,6 +69,46 @@ public class ApprovedWorkerTextTool {
             == 1;
   }
 
+  String approvedModelContext(UUID org, UUID run, long revision) {
+    var rows =
+        jdbc.query(
+            """
+            select input_text,input_sha256,grant_id,fingerprint
+            from worker_text_tool_approvals
+            where organization_id=? and run_id=? and source_revision=?
+            """,
+            (rs, n) -> {
+              String text = rs.getString(1);
+              String digest = rs.getString(2);
+              if (!validInput(text)
+                  || !TextToolGrantService.hash(text).equals(digest)
+                  || !TextToolGrantService.hash(
+                          "worker.text.metrics@1|"
+                              + org
+                              + "|"
+                              + run
+                              + "|"
+                              + revision
+                              + "|"
+                              + rs.getObject(3, UUID.class)
+                              + "|"
+                              + digest)
+                      .equals(rs.getString(4))) throw new TextToolGrantService.Conflict();
+              return "Approved Task description metrics (text.metrics v1): UTF-8 bytes="
+                  + text.getBytes(StandardCharsets.UTF_8).length
+                  + ", Unicode code points="
+                  + text.codePointCount(0, text.length())
+                  + ", lines="
+                  + ScopedTextToolGateway.lineCount(text)
+                  + ".";
+            },
+            org,
+            run,
+            revision);
+    if (rows.size() > 1) throw new TextToolGrantService.Conflict();
+    return rows.isEmpty() ? null : rows.getFirst();
+  }
+
   private static boolean validInput(String text) {
     return text != null
         && text.length() <= 8192
