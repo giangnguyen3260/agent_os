@@ -5,7 +5,7 @@ async function mock(page,override={}){
  const url=new URL(route.request().url());if(route.request().method()!=='GET')state.mutations.push(route.request().method());let data;
  if(url.pathname.endsWith('/session'))data={id:org,email:'fixture@example.test',displayName:'Admin'};
  else if(url.pathname.includes('/auth/workspaces/')){if(state.denied)return route.fulfill({status:403});data={id:org,role:'ADMIN'};}
- else if(url.pathname.endsWith('/execution-runs/'+run)) data={id:run,teamId:'95190000-0000-4000-8000-000000000003',missionId:'95190000-0000-4000-8000-000000000004',taskId:'95190000-0000-4000-8000-000000000005',status:override.runStatus??'BLOCKED',revision:'0',waitReason:null,attempts:override.attempts??[],toolEffects:override.toolEffects,dispatches:override.dispatches ?? ['QUEUED','CLAIMED','UNKNOWN','FINISHED'].map((state,i)=>({id:'95190000-0000-4000-8000-00000000001'+i,state,sourceRevision:String(i),createdAt:'2026-11-23T00:00:00Z',handedOff:state!=='QUEUED'})),accounting:{settledMicrousd:'9007199254740993',heldMicrousd:'10',unknownMicrousd:'1000000',unresolvedReservations:'2',inputTokens:'123',outputTokens:'45',...override}};
+ else if(url.pathname.endsWith('/execution-runs/'+run)) data={id:run,teamId:'95190000-0000-4000-8000-000000000003',missionId:'95190000-0000-4000-8000-000000000004',taskId:'95190000-0000-4000-8000-000000000005',status:override.runStatus??'BLOCKED',revision:'0',waitReason:null,attempts:override.attempts??[],toolEffects:override.toolEffects,dispatches:override.dispatches ?? ['QUEUED','CLAIMED','UNKNOWN','FINISHED'].map((state,i)=>({id:'95190000-0000-4000-8000-00000000001'+i,state,sourceRevision:String(i),createdAt:'2026-11-23T00:00:00Z',handedOff:state!=='QUEUED'})),accounting:override.omitAccounting ? undefined : {settledMicrousd:'9007199254740993',heldMicrousd:'10',unknownMicrousd:'1000000',unresolvedReservations:'2',inputTokens:'123',outputTokens:'45',...override}};
  else return route.fulfill({status:404});return route.fulfill({json:{data}});
  });await page.goto(`/workspace/${org}/execution-runs/${run}`);return state;
 }
@@ -19,6 +19,7 @@ test('Run exposes mission controls and provider lookup for an uncertain dispatch
     'href', `/workspace/${org}/teams/95190000-0000-4000-8000-000000000003/missions/95190000-0000-4000-8000-000000000004/execution-controls`,
   );
   await expect(page.getByText(/X-Client-Request-Id/)).toBeVisible();
+  await expect(page.getByText('Tổng chi phí và token còn có thể thay đổi sau khi đối soát.')).toBeVisible();
 });
 test('distinguishes claimed requests before and after handoff', async ({page}) => {
   const dispatch = {state:'CLAIMED', sourceRevision:'1', createdAt:'2026-11-23T00:00:00Z'};
@@ -51,3 +52,9 @@ test('recorded Tool effect links to its visible Attempt', async ({page}) => {
 test('malformed tool counts fail closed',async({page})=>{await mock(page,{toolEffects:[{...effect,codePoints:99999}]});await expect(page.getByRole('heading',{name:'100 kết quả Tool gần nhất',exact:true})).toHaveCount(0);});
 
 for(const runStatus of ['CREATED','COMPLETED'])test(`historical receipt lookup remains reachable for ${runStatus}`,async({page})=>{const s=await mock(page,{runStatus});const link=page.getByRole('link',{name:'Tra cứu biên nhận chuẩn bị Run',exact:true});await expect(link).toHaveCount(1);await expect(link).toHaveAttribute('href',`/workspace/${org}/execution-runs/${run}/unsent-recovery`);await expect(page.getByRole('link',{name:'Kiểm tra khả năng chuẩn bị lại Run',exact:true})).toHaveCount(0);await link.click();await expect(page).toHaveURL(new RegExp(`/execution-runs/${run}/unsent-recovery$`));await expect(page.getByRole('heading',{name:'Tra cứu biên nhận đã lưu',exact:true})).toBeVisible();expect(s.mutations).toHaveLength(0);});
+
+test('Run shows when accounting data is unavailable', async ({page}) => {
+  await mock(page, {omitAccounting: true});
+  await expect(page.getByText('Chưa có dữ liệu chi phí và token cho Run này.')).toBeVisible();
+  await expect(page.getByText(/Đã đối soát:.*USD/)).toHaveCount(0);
+});

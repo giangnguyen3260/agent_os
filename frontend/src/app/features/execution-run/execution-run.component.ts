@@ -169,10 +169,12 @@ interface Run {
             Input token: {{ cost.inputTokens }} · Output token:
             {{ cost.outputTokens }}
           </p>
-          <p>
-            Số liệu từ ledger và usage đã ghi nhận; khoản chưa đối soát chưa
-            phải chi phí cuối cùng.
-          </p>
+          @if (cost.unresolvedReservations !== '0') {
+            <p>Tổng chi phí và token còn có thể thay đổi sau khi đối soát.</p>
+          }
+        } @else {
+          <h2>Chi phí và token</h2>
+          <p>Chưa có dữ liệu chi phí và token cho Run này.</p>
         }
         @if (run.status === 'BLOCKED') {
           <a
