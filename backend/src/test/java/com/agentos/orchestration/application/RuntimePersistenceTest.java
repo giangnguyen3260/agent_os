@@ -1438,6 +1438,12 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
                     String.class,
                     command.dispatchId()))
             .isEqualTo(handedOff ? "UNKNOWN" : "SETTLED");
+        assertThat(
+                jdbc.queryForObject(
+                    "select state from execution_start_dispatch where id=?",
+                    String.class,
+                    command.dispatchId()))
+            .isEqualTo(handedOff ? "UNKNOWN" : "FINISHED");
         if (!handedOff)
           assertThat(
                   jdbc.queryForObject(
