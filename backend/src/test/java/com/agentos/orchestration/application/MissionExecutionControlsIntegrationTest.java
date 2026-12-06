@@ -523,6 +523,34 @@ class MissionExecutionControlsIntegrationTest {
   }
 
   @Test
+  void expiredUnsentDispatchLetsPausedMissionFinishCancellation() {
+    var s = admitted();
+    var d = queue(s);
+    prepareRequest(s, d);
+    var token = claim(s, d.dispatchId());
+    act(s, MissionExecutionControlsService.Action.PAUSE);
+    assertThat(controls(s).canRequestCancel()).isFalse();
+
+    var now = java.time.OffsetDateTime.now();
+    jdbc.update(
+        "update execution_claims set issued_at=?,expires_at=? where run_id=? and fence=?",
+        now.minusMinutes(2),
+        now.minusMinutes(1),
+        d.runId(),
+        token.fence());
+    var expiry = new ExecutionLeaseExpiryStore(jdbc, claims, budgets);
+    var tx = new org.springframework.transaction.support.TransactionTemplate(manager);
+    assertThat(tx.<Boolean>execute(t -> expiry.expire(s.org(), d.runId(), token.fence()))).isTrue();
+
+    assertThat(controls(s).work().claimed()).isZero();
+    assertThat(controls(s).canRequestCancel()).isTrue();
+    act(s, MissionExecutionControlsService.Action.REQUEST_CANCEL);
+    assertThat(controls(s).canAcknowledgeCancel()).isTrue();
+    act(s, MissionExecutionControlsService.Action.ACK_CANCEL);
+    assertThat(controls(s).missionStatus()).isEqualTo("CANCELLED");
+  }
+
+  @Test
   void pausedUnsentWorkerReleasesExactHeldBudgetAndRequiresFreshManualStart() throws Exception {
     var s = admitted();
     var d = queue(s);
