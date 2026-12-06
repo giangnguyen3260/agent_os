@@ -267,12 +267,18 @@ interface Run {
                 </p>
               }
               @if (d.state === 'CLAIMED') {
-                <p>Worker đã nhận lệnh; chờ kết quả hoặc đối soát.</p>
+                @if (d.handedOff) {
+                  <p>
+                    Worker đã chuyển yêu cầu sang bước gửi. Đang chờ kết quả.
+                  </p>
+                } @else {
+                  <p>Worker đã nhận lệnh. Chưa đến bước gửi yêu cầu.</p>
+                }
               }
               @if (d.state === 'UNKNOWN') {
                 <p>
-                  Kết quả request chưa rõ. Cần đối soát trước khi quyết định
-                  chạy lại.
+                  Chưa xác định được kết quả. Kiểm tra với nhà cung cấp trước
+                  khi gửi yêu cầu mới để tránh chạy trùng.
                 </p>
                 @if (d.handedOff) {
                   <p>
