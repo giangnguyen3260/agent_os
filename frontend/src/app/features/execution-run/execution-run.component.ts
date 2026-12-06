@@ -20,6 +20,7 @@ interface Accounting {
   unresolvedReservations: string;
   inputTokens: string;
   outputTokens: string;
+  hasRecordedUsage?: boolean;
 }
 interface Dispatch {
   id: string;
@@ -165,10 +166,14 @@ interface Run {
           <p>Đang giữ chỗ: {{ usd(cost.heldMicrousd) }} USD</p>
           <p>Giữ cho kết quả UNKNOWN: {{ usd(cost.unknownMicrousd) }} USD</p>
           <p>Khoản chưa đối soát: {{ cost.unresolvedReservations }}</p>
-          <p>
-            Input token: {{ cost.inputTokens }} · Output token:
-            {{ cost.outputTokens }}
-          </p>
+          @if (cost.hasRecordedUsage === false) {
+            <p>Chưa ghi nhận số token cho Run này.</p>
+          } @else {
+            <p>
+              Input token: {{ cost.inputTokens }} · Output token:
+              {{ cost.outputTokens }}
+            </p>
+          }
           @if (cost.unresolvedReservations !== '0') {
             <p>Tổng chi phí và token còn có thể thay đổi sau khi đối soát.</p>
           }
@@ -464,6 +469,8 @@ export class ExecutionRunComponent {
             ))) ||
         (data.accounting !== undefined &&
           (!data.accounting ||
+            (data.accounting.hasRecordedUsage !== undefined &&
+              typeof data.accounting.hasRecordedUsage !== 'boolean') ||
             ![
               'settledMicrousd',
               'heldMicrousd',
@@ -473,9 +480,13 @@ export class ExecutionRunComponent {
               'outputTokens',
             ].every(
               key =>
-                typeof data.accounting![key as keyof Accounting] === 'string' &&
+                typeof data.accounting![
+                  key as Exclude<keyof Accounting, 'hasRecordedUsage'>
+                ] === 'string' &&
                 /^(0|[1-9][0-9]{0,99})$/.test(
-                  data.accounting![key as keyof Accounting],
+                  data.accounting![
+                    key as Exclude<keyof Accounting, 'hasRecordedUsage'>
+                  ],
                 ),
             ))) ||
         !uuid(data.id) ||

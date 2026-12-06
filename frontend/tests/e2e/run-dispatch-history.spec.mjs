@@ -58,3 +58,13 @@ test('Run shows when accounting data is unavailable', async ({page}) => {
   await expect(page.getByText('Chưa có dữ liệu chi phí và token cho Run này.')).toBeVisible();
   await expect(page.getByText(/Đã đối soát:.*USD/)).toHaveCount(0);
 });
+
+test('Run distinguishes absent token usage from recorded zero tokens', async ({page}) => {
+  await mock(page, {hasRecordedUsage: false, inputTokens: '0', outputTokens: '0'});
+  await expect(page.getByText('Chưa ghi nhận số token cho Run này.')).toBeVisible();
+  await expect(page.getByText(/Input token:/)).toHaveCount(0);
+  await expect(page.getByText(/Đã đối soát:.*USD/)).toBeVisible();
+  await page.unroute('**/api/v1/**');
+  await mock(page, {hasRecordedUsage: true, inputTokens: '0', outputTokens: '0'});
+  await expect(page.getByText('Input token: 0 · Output token: 0')).toBeVisible();
+});

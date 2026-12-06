@@ -52,7 +52,8 @@ public class ExecutionReviewService {
       String unknownMicrousd,
       String unresolvedReservations,
       String inputTokens,
-      String outputTokens) {}
+      String outputTokens,
+      boolean hasRecordedUsage) {}
 
   public record Dispatch(
       UUID id,

@@ -675,6 +675,9 @@ class MissionGraphCompletionIntegrationTest {
     assertThat(before.settledMicrousd()).isEqualTo("2");
     assertThat(before.inputTokens()).isEqualTo("1");
     assertThat(before.outputTokens()).isEqualTo("1");
+    assertThat(before.hasRecordedUsage()).isTrue();
+    assertThat(new RecordedAccountingStore(jdbc).run(UUID.randomUUID()).hasRecordedUsage())
+        .isFalse();
     jdbc.update(
         "update execution_budget_reservations set status='UNKNOWN',actual_microusd=null where"
             + " run_id=?",
