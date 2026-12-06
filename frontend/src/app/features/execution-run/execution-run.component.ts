@@ -95,6 +95,20 @@ interface Run {
           ]"
           >Về Task</a
         >
+        @if (!['COMPLETED', 'CANCELLED'].includes(run.status)) {
+          <a
+            [routerLink]="[
+              '/workspace',
+              org,
+              'teams',
+              run.teamId,
+              'missions',
+              run.missionId,
+              'execution-controls',
+            ]"
+            >Điều khiển thực thi Mission</a
+          >
+        }
         <a
           [routerLink]="[
             '/workspace',
@@ -260,6 +274,13 @@ interface Run {
                   Kết quả request chưa rõ. Cần đối soát trước khi quyết định
                   chạy lại.
                 </p>
+                @if (d.handedOff) {
+                  <p>
+                    Với request OpenAI được gửi bằng phiên bản hỗ trợ
+                    X-Client-Request-Id, dùng ID lệnh Start ở trên để tra cứu
+                    với bộ phận hỗ trợ.
+                  </p>
+                }
               }
             </article>
           } @empty {
