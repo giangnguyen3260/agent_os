@@ -1198,10 +1198,12 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
           task);
       malformed.set(true);
       var p = flow.preflight(org, run, actor);
-      var unknown =
-          flow.start(
-              org, run, Long.parseLong(p.revision()), UUID.randomUUID(), p.fingerprint(), actor);
+      UUID unknownKey = UUID.randomUUID();
+      long approvedRevision = Long.parseLong(p.revision());
+      var unknown = flow.start(org, run, approvedRevision, unknownKey, p.fingerprint(), actor);
       flow.poll();
+      var replay = flow.start(org, run, approvedRevision, unknownKey, p.fingerprint(), actor);
+      assertThat(replay).isEqualTo(unknown);
       flow.poll();
       assertThat(calls.get()).isEqualTo(4);
       assertThat(receivedRequestId.get()).isEqualTo(unknown.dispatchId().toString());
