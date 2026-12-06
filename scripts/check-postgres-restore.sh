@@ -30,6 +30,7 @@ UNION ALL SELECT 'missions', count(*) FROM missions
 UNION ALL SELECT 'tasks', count(*) FROM tasks
 UNION ALL SELECT 'plan receipts', count(*) FROM mission_plan_proposal_receipts
 UNION ALL SELECT 'model grants', count(*) FROM agent_model_grants
+UNION ALL SELECT 'start dispatches', count(*) FROM execution_start_dispatch
 UNION ALL SELECT 'run attempts', count(*) FROM execution_attempts
 UNION ALL SELECT 'attempt reconciliations', count(*) FROM execution_attempt_reconciliations
 UNION ALL SELECT 'model usage', count(*) FROM execution_model_usage
@@ -56,6 +57,12 @@ FROM (SELECT md5(row_to_json(r)::text) AS digest FROM execution_attempt_reconcil
 SELECT 'budget reservation fingerprint',
        md5(coalesce(string_agg(digest, '' ORDER BY digest COLLATE "C"), ''))
 FROM (SELECT md5(row_to_json(b)::text) AS digest FROM execution_budget_reservations b) digests;
+SELECT 'start dispatch fingerprint',
+       md5(coalesce(string_agg(digest, '' ORDER BY digest COLLATE "C"), ''))
+FROM (SELECT md5(row_to_json(d)::text) AS digest FROM execution_start_dispatch d) digests;
+SELECT 'model usage fingerprint',
+       md5(coalesce(string_agg(digest, '' ORDER BY digest COLLATE "C"), ''))
+FROM (SELECT md5(row_to_json(u)::text) AS digest FROM execution_model_usage u) digests;
 SQL
 }
 
