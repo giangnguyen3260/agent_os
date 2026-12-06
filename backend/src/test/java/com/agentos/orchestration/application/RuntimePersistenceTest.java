@@ -680,6 +680,8 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
     var calls = new java.util.concurrent.atomic.AtomicInteger();
     var malformed = new java.util.concurrent.atomic.AtomicBoolean();
     var receivedRequestId = new java.util.concurrent.atomic.AtomicReference<String>();
+    var receivedModel = new java.util.concurrent.atomic.AtomicReference<String>();
+    var requestMapper = new com.fasterxml.jackson.databind.ObjectMapper();
     var blockProviderResponse = new java.util.concurrent.atomic.AtomicBoolean();
     var requestArrived = new CountDownLatch(1);
     var releaseResponse = new CountDownLatch(1);
@@ -689,6 +691,7 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
           int ordinal = calls.incrementAndGet();
           receivedRequestId.set(exchange.getRequestHeaders().getFirst("X-Client-Request-Id"));
           byte[] sentBody = exchange.getRequestBody().readAllBytes();
+          receivedModel.set(requestMapper.readTree(sentBody).path("model").asText());
           assertThat(
                   jdbc.queryForObject(
                       "select count(*) from execution_model_authorizations a join"
@@ -1495,6 +1498,8 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
       int beforeSecondModel = calls.get();
       flow.poll();
       assertThat(calls.get()).isEqualTo(beforeSecondModel + 1);
+      assertThat(receivedRequestId.get()).isEqualTo(secondStart.dispatchId().toString());
+      assertThat(receivedModel.get()).isEqualTo("second-model");
       assertThat(decisions.current(org, secondStart.runId())).isNotNull();
       assertThat(
               jdbc.queryForObject(
