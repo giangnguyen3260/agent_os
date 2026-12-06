@@ -15,6 +15,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.apache.hc.client5.http.DnsResolver;
@@ -118,10 +119,12 @@ public final class OpenAiTextTransport {
     }
   }
 
-  public Result execute(byte[] exactBody, byte[] key, Instant deadline, int maxOutputTokens) {
+  public Result execute(
+      byte[] exactBody, byte[] key, Instant deadline, int maxOutputTokens, UUID clientRequestId) {
     HttpPost request = null;
     try {
-      if (exactBody == null
+      if (clientRequestId == null
+          || exactBody == null
           || exactBody.length == 0
           || exactBody.length > 32768
           || key == null
@@ -151,6 +154,7 @@ public final class OpenAiTextTransport {
           };
       request = new HttpPost(endpoint);
       request.setHeader("Authorization", "Bearer " + new String(key, StandardCharsets.US_ASCII));
+      request.setHeader("X-Client-Request-Id", clientRequestId.toString());
       request.setHeader("Accept", "application/json");
       request.setHeader("Accept-Encoding", "identity");
       request.setEntity(new ByteArrayEntity(exactBody.clone(), ContentType.APPLICATION_JSON));

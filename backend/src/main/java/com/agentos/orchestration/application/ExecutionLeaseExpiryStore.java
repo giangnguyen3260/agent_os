@@ -90,6 +90,19 @@ where b.run_id=? and b.attempt_id=? order by b.action_id
             run)
         != 1) throw inconsistent();
 
+    if ("RUNNING".equals(runtime.runStatus())) {
+      jdbc.update(
+          """
+          update execution_start_dispatch d set state=?
+          where d.organization_id=? and d.run_id=? and d.state='CLAIMED'
+            and d.source_run_revision=(select revision-1 from execution_runs where id=d.run_id)
+            and exists(select 1 from execution_openai_requests q where q.dispatch_id=d.id)
+          """,
+          unresolved ? "UNKNOWN" : "FINISHED",
+          organization,
+          run);
+    }
+
     if (!cancelling) {
       String reason = unresolved ? "OUTCOME_UNKNOWN" : "LEASE_EXPIRED";
       if (jdbc.update(

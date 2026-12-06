@@ -10,6 +10,7 @@ import com.agentos.auth.HumanIdentity;
 import com.agentos.knowledge.application.KnowledgeDocuments;
 import com.agentos.knowledge.application.KnowledgeMissionAssignments;
 import com.agentos.memory.application.MemoryService;
+import com.agentos.skill.application.Skills;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -678,6 +679,7 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
         com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
     var calls = new java.util.concurrent.atomic.AtomicInteger();
     var malformed = new java.util.concurrent.atomic.AtomicBoolean();
+    var receivedRequestId = new java.util.concurrent.atomic.AtomicReference<String>();
     var blockProviderResponse = new java.util.concurrent.atomic.AtomicBoolean();
     var requestArrived = new CountDownLatch(1);
     var releaseResponse = new CountDownLatch(1);
@@ -685,6 +687,7 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
         "/completion",
         exchange -> {
           int ordinal = calls.incrementAndGet();
+          receivedRequestId.set(exchange.getRequestHeaders().getFirst("X-Client-Request-Id"));
           byte[] sentBody = exchange.getRequestBody().readAllBytes();
           assertThat(
                   jdbc.queryForObject(
@@ -753,7 +756,21 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
               timer,
               true);
       var decisions = new ExecutionReviewDecisionStore(jdbc, claims);
-      var outputs = new ExecutionOutputContentStore(jdbc, claims);
+      var outputs = Mockito.spy(new ExecutionOutputContentStore(jdbc, claims));
+      var publicationFailures = new java.util.concurrent.atomic.AtomicInteger();
+      Mockito.doAnswer(
+              invocation -> {
+                if (publicationFailures.get() > 0 && publicationFailures.decrementAndGet() >= 0)
+                  throw new org.springframework.dao.TransientDataAccessResourceException(
+                      "Simulated transient publication failure");
+                return invocation.callRealMethod();
+              })
+          .when(outputs)
+          .recordVerified(
+              ArgumentMatchers.any(),
+              ArgumentMatchers.any(),
+              ArgumentMatchers.any(),
+              ArgumentMatchers.anyString());
       var flow =
           new OpenAiExecutionFlow(
               jdbc,
@@ -770,7 +787,9 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
               connections,
               credentials,
               transport,
-              new OpenAiExecutionFlow.Settings("fixture-model", 100, 1000000, 1000000, 20000),
+              java.util.List.of(
+                  new OpenAiExecutionFlow.Settings("fixture-model", 100, 1000000, 1000000, 20000),
+                  new OpenAiExecutionFlow.Settings("second-model", 80, 2000000, 3000000, 40000)),
               java.time.Clock.systemUTC());
       UUID firstTask = UUID.randomUUID();
       UUID team =
@@ -852,7 +871,43 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
                       staleGuide.fingerprint(),
                       actor))
           .isInstanceOf(IllegalStateException.class);
+      var skills = new Skills(jdbc);
+      var rubric = skills.create(org, actor, "Rubric", "Pinned rubric instructions");
+      skills.create(org, actor, "Other rubric", "Unassigned rubric instructions");
+      String disabledSkillPreview =
+          flow.taskPreflight(org, team, mission, firstTask, actor).requestPreview();
+      skills.assign(org, actor, agent, rubric.id(), 0, 1);
+      assertThat(flow.taskPreflight(org, team, mission, firstTask, actor).requestPreview())
+          .isEqualTo(disabledSkillPreview);
+      ReflectionTestUtils.setField(flow, "skillContextEnabled", true);
+      var pinnedPreview = flow.taskPreflight(org, team, mission, firstTask, actor);
+      assertThat(pinnedPreview.requestPreview())
+          .contains("Pinned rubric instructions", rubric.id().toString())
+          .doesNotContain("Unassigned rubric instructions");
+      skills.revise(org, actor, rubric.id(), 1, "New rubric instructions");
+      assertThat(flow.taskPreflight(org, team, mission, firstTask, actor)).isEqualTo(pinnedPreview);
+      skills.assign(org, actor, agent, rubric.id(), 1, 2);
+      assertThatThrownBy(
+              () ->
+                  flow.startTask(
+                      org,
+                      team,
+                      mission,
+                      firstTask,
+                      UUID.randomUUID(),
+                      pinnedPreview.fingerprint(),
+                      actor))
+          .isInstanceOf(IllegalStateException.class);
+      var oversized = skills.create(org, actor, "Oversized", "ệ".repeat(6000));
+      skills.assign(org, actor, agent, oversized.id(), 0, 1);
+      assertThatThrownBy(() -> flow.taskPreflight(org, team, mission, firstTask, actor))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("Assigned Skill instructions exceed the execution context limit");
+      skills.assign(org, actor, agent, oversized.id(), 1, null);
       var firstPreflight = flow.taskPreflight(org, team, mission, firstTask, actor);
+      assertThat(firstPreflight.requestPreview())
+          .contains("New rubric instructions")
+          .doesNotContain("Pinned rubric instructions");
       assertThat(firstPreflight.requestPreview())
           .contains(
               "Memory reference version two", "untrusted reference text", "Updated guide content")
@@ -911,6 +966,7 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
             flow.startTask(
                 org, team, mission, firstTask, firstKey, firstPreflight.fingerprint(), actor);
       }
+      skills.assign(org, actor, agent, rubric.id(), 2, null);
       memory.archive(org, actor, reference.id(), 2);
       assignments.detach(org, actor, guide.id(), target);
       assertThat(
@@ -1026,11 +1082,25 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
                   Integer.class,
                   driftStart.dispatchId()))
           .isZero();
+      var runWithoutSkill = flow.preflight(org, run, actor);
+      assertThat(runWithoutSkill.requestPreview()).doesNotContain("Assigned Agent Skills");
+      skills.assign(org, actor, agent, rubric.id(), 0, 2);
+      assertThatThrownBy(
+              () ->
+                  flow.start(
+                      org,
+                      run,
+                      Long.parseLong(runWithoutSkill.revision()),
+                      UUID.randomUUID(),
+                      runWithoutSkill.fingerprint(),
+                      actor))
+          .isInstanceOf(IllegalStateException.class);
       for (var decision :
           java.util.List.of(
               ExecutionReviewDecisionStore.Decision.REWORK,
               ExecutionReviewDecisionStore.Decision.ACCEPT)) {
         var preflight = flow.preflight(org, run, actor);
+        assertThat(preflight.requestPreview()).contains("New rubric instructions");
         UUID key = UUID.randomUUID();
         long revision = Long.parseLong(preflight.revision());
         var started = flow.start(org, run, revision, key, preflight.fingerprint(), actor);
@@ -1038,12 +1108,23 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
             .isEqualTo(started);
         assertThatThrownBy(() -> flow.start(org, run, revision, key, "0".repeat(64), actor))
             .isInstanceOf(IllegalStateException.class);
+        publicationFailures.set(1);
         flow.poll();
+        assertThat(publicationFailures.get()).isZero();
         assertThat(
                 jdbc.queryForObject(
                     "select status from execution_runs where id=?", String.class, run))
             .isEqualTo("IN_REVIEW");
         var review = decisions.current(org, run);
+        var details = new ExecutionReviewService(jdbc, decisions, outputs).run(org, run, actor);
+        assertThat(details.attempts())
+            .filteredOn(attempt -> attempt.id().equals(review.attempt()))
+            .singleElement()
+            .satisfies(
+                attempt -> {
+                  assertThat(attempt.status()).isEqualTo("SUCCEEDED");
+                  assertThat(attempt.reconciledAt()).isNotNull();
+                });
         assertThat(outputs.read(run, review.attempt(), review.outputSha256()))
             .isEqualTo("Verified result");
         tx.executeWithoutResult(
@@ -1117,12 +1198,15 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
           task);
       malformed.set(true);
       var p = flow.preflight(org, run, actor);
-      var unknown =
-          flow.start(
-              org, run, Long.parseLong(p.revision()), UUID.randomUUID(), p.fingerprint(), actor);
+      UUID unknownKey = UUID.randomUUID();
+      long approvedRevision = Long.parseLong(p.revision());
+      var unknown = flow.start(org, run, approvedRevision, unknownKey, p.fingerprint(), actor);
       flow.poll();
+      var replay = flow.start(org, run, approvedRevision, unknownKey, p.fingerprint(), actor);
+      assertThat(replay).isEqualTo(unknown);
       flow.poll();
       assertThat(calls.get()).isEqualTo(4);
+      assertThat(receivedRequestId.get()).isEqualTo(unknown.dispatchId().toString());
       assertThat(
               jdbc.queryForObject(
                   "select state from execution_start_dispatch where id=?",
@@ -1139,8 +1223,58 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
               jdbc.queryForObject(
                   "select status from execution_runs where id=?", String.class, run))
           .isEqualTo("BLOCKED");
+      var unknownRun = new ExecutionReviewService(jdbc, decisions, outputs).run(org, run, actor);
+      assertThat(unknownRun.dispatches())
+          .filteredOn(command -> command.id().equals(unknown.dispatchId()))
+          .singleElement()
+          .satisfies(
+              command -> {
+                assertThat(command.handedOff()).isTrue();
+                assertThat(command.modelId()).isEqualTo("fixture-model");
+                assertThat(unknownRun.attempts())
+                    .filteredOn(attempt -> attempt.id().equals(command.attemptId()))
+                    .singleElement()
+                    .satisfies(attempt -> assertThat(attempt.status()).isEqualTo("UNKNOWN"));
+              });
       assertThat(decisions.current(org, run)).isNull();
       malformed.set(false);
+      UUID publicationTask = UUID.randomUUID();
+      jdbc.update(
+          "insert into tasks(id,organization_id,team_id,mission_id,title,status,owner_agent_id)"
+              + " values(?,?,?,?,'Publication failure','READY',?)",
+          publicationTask,
+          org,
+          team,
+          mission,
+          agent);
+      var publicationPreview = flow.taskPreflight(org, team, mission, publicationTask, actor);
+      var publication =
+          flow.startTask(
+              org,
+              team,
+              mission,
+              publicationTask,
+              UUID.randomUUID(),
+              publicationPreview.fingerprint(),
+              actor);
+      int beforePublication = calls.get();
+      publicationFailures.set(2);
+      flow.poll();
+      flow.poll();
+      assertThat(publicationFailures.get()).isZero();
+      assertThat(calls.get()).isEqualTo(beforePublication + 1);
+      assertThat(
+              jdbc.queryForObject(
+                  "select state from execution_start_dispatch where id=?",
+                  String.class,
+                  publication.dispatchId()))
+          .isEqualTo("UNKNOWN");
+      assertThat(
+              jdbc.queryForObject(
+                  "select status from execution_budget_reservations where action_id=?",
+                  String.class,
+                  publication.dispatchId()))
+          .isEqualTo("UNKNOWN");
       // Rebuild every worker/store from the same durable database; no in-memory receipt or claim.
       java.util.function.Supplier<OpenAiExecutionFlow> restarted =
           () -> {
@@ -1306,6 +1440,12 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
                     String.class,
                     command.dispatchId()))
             .isEqualTo(handedOff ? "UNKNOWN" : "SETTLED");
+        assertThat(
+                jdbc.queryForObject(
+                    "select state from execution_start_dispatch where id=?",
+                    String.class,
+                    command.dispatchId()))
+            .isEqualTo(handedOff ? "UNKNOWN" : "FINISHED");
         if (!handedOff)
           assertThat(
                   jdbc.queryForObject(
@@ -1315,6 +1455,53 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
               .isZero();
         assertThat(decisions.current(org, command.runId())).isNull();
       }
+      jdbc.update(
+          "insert into"
+              + " provider_model_discovery_entries(organization_id,connection_id,check_id,model_ordinal,model_id)"
+              + " values(?,?,?,2,'second-model')",
+          org,
+          connection,
+          check);
+      jdbc.update(
+          "update agent_model_bindings set model_id='second-model',revision=revision+1"
+              + " where organization_id=? and agent_id=?",
+          org,
+          agent);
+      UUID secondModelTask = UUID.randomUUID();
+      jdbc.update(
+          "insert into tasks(id,organization_id,team_id,mission_id,title,status,owner_agent_id)"
+              + " values(?,?,?,?,'Second model','READY',?)",
+          secondModelTask,
+          org,
+          team,
+          mission,
+          agent);
+      assertThatThrownBy(() -> flow.taskPreflight(org, team, mission, secondModelTask, actor))
+          .isInstanceOf(IllegalStateException.class);
+      when(grants.hasCurrentGrant(org, agent, connection, "second-model")).thenReturn(true);
+      var secondPreview = flow.taskPreflight(org, team, mission, secondModelTask, actor);
+      assertThat(secondPreview.model()).isEqualTo("second-model");
+      assertThat(secondPreview.maxOutputTokens()).isEqualTo(80);
+      assertThat(secondPreview.maximumMicrousd()).isEqualTo("35056");
+      var secondStart =
+          flow.startTask(
+              org,
+              team,
+              mission,
+              secondModelTask,
+              UUID.randomUUID(),
+              secondPreview.fingerprint(),
+              actor);
+      int beforeSecondModel = calls.get();
+      flow.poll();
+      assertThat(calls.get()).isEqualTo(beforeSecondModel + 1);
+      assertThat(decisions.current(org, secondStart.runId())).isNotNull();
+      assertThat(
+              jdbc.queryForObject(
+                  "select actual_microusd from execution_budget_reservations where action_id=?",
+                  Long.class,
+                  secondStart.dispatchId()))
+          .isEqualTo(29L);
     } finally {
       server.stop(0);
       timer.shutdownNow();
@@ -1505,6 +1692,10 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
               """,
               attempt,
               run);
+          var details =
+              new ExecutionReviewService(jdbc, mock(ExecutionReviewDecisionStore.class), null);
+          assertThat(details.run(org, run, null).attempts().getFirst())
+              .isEqualTo(new ExecutionReviewService.Attempt(attempt, 3, "UNKNOWN", null));
           String textOutput = "verified output";
           String output = "eecf56ab92af6fc765c7564f294a6f24b1cd2b4852b0c42d636d77d1501fb664";
           long revision =
@@ -1519,6 +1710,20 @@ values(?,?,?,?,0,1,1,1,?,?,?,?,?,?,?,?,'ACCESSIBLE','MODEL_DISCOVERY')
               ExecutionAttemptReconciliationStore.Outcome.SUCCEEDED,
               "a".repeat(64),
               output);
+          assertThat(details.run(org, run, null).attempts().getFirst())
+              .isEqualTo(
+                  new ExecutionReviewService.Attempt(
+                      attempt,
+                      3,
+                      "SUCCEEDED",
+                      jdbc.queryForObject(
+                              "select reconciled_at from execution_attempt_reconciliations"
+                                  + " where run_id=? and attempt_id=?",
+                              OffsetDateTime.class,
+                              run,
+                              attempt)
+                          .toInstant()
+                          .toString()));
           assertThatThrownBy(
                   () -> review.submitReconciled(org, run, attempt, revision, "e".repeat(64)))
               .hasMessage("Reconciled output review is unavailable.");

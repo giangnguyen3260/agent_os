@@ -13,7 +13,14 @@ public class ExecutionReviewService {
   public record Review(
       UUID attemptId, long revision, String outputSha256, boolean reworkAvailable) {}
 
-  public record Output(UUID attemptId, long revision, String outputSha256, String content) {}
+  public record Output(
+      UUID attemptId,
+      long revision,
+      String outputSha256,
+      String content,
+      @com.fasterxml.jackson.annotation.JsonInclude(
+              com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+          String proposedTool) {}
 
   public static class Conflict extends IllegalStateException {
     public Conflict() {
@@ -25,6 +32,9 @@ public class ExecutionReviewService {
   private final ExecutionReviewDecisionStore decisions;
   private final ExecutionOutputContentStore outputs;
 
+  @org.springframework.beans.factory.annotation.Value("${agentos.tools.text-metrics.enabled:false}")
+  private boolean textToolEnabled;
+
   ExecutionReviewService(
       JdbcTemplate jdbc,
       ExecutionReviewDecisionStore decisions,
@@ -34,7 +44,7 @@ public class ExecutionReviewService {
     this.outputs = outputs;
   }
 
-  public record Attempt(UUID id, int number, String status) {}
+  public record Attempt(UUID id, int number, String status, String reconciledAt) {}
 
   public record Accounting(
       String settledMicrousd,
@@ -45,7 +55,13 @@ public class ExecutionReviewService {
       String outputTokens) {}
 
   public record Dispatch(
-      UUID id, String state, String sourceRevision, String createdAt, boolean handedOff) {}
+      UUID id,
+      String state,
+      String sourceRevision,
+      String createdAt,
+      boolean handedOff,
+      UUID attemptId,
+      String modelId) {}
 
   public record ToolEffect(
       UUID id,
@@ -101,10 +117,19 @@ public class ExecutionReviewService {
     var attempts =
         jdbc.query(
             """
-            select id,attempt_number,status from execution_attempts
-            where run_id=? order by attempt_number desc limit 100
+            select a.id,a.attempt_number,a.status,r.reconciled_at
+            from execution_attempts a left join execution_attempt_reconciliations r
+              on r.run_id=a.run_id and r.attempt_id=a.id
+            where a.run_id=? order by a.attempt_number desc limit 100
             """,
-            (rs, n) -> new Attempt(rs.getObject(1, UUID.class), rs.getInt(2), rs.getString(3)),
+            (rs, n) -> {
+              var reconciledAt = rs.getTimestamp(4);
+              return new Attempt(
+                  rs.getObject(1, UUID.class),
+                  rs.getInt(2),
+                  rs.getString(3),
+                  reconciledAt == null ? null : reconciledAt.toInstant().toString());
+            },
             run);
     return new RunDetail(
         r.id(),
@@ -159,18 +184,24 @@ public class ExecutionReviewService {
 
   private java.util.List<Dispatch> dispatches(UUID org, UUID run) {
     return jdbc.query(
-        "select d.id,d.state,d.source_run_revision,d.created_at,exists(select 1 from"
-            + " execution_model_authorizations a where a.organization_id=d.organization_id and"
-            + " a.run_id=d.run_id and a.action_id=d.id and a.handed_off_at is not null) as"
-            + " handed_off from execution_start_dispatch d where d.organization_id=? and d.run_id=?"
-            + " order by d.created_at desc,d.id desc limit 100",
+        """
+        select d.id,d.state,d.source_run_revision,d.created_at,a.handed_off_at,
+               a.attempt_id,a.model_id
+        from execution_start_dispatch d
+        left join execution_model_authorizations a
+          on a.organization_id=d.organization_id and a.run_id=d.run_id and a.action_id=d.id
+        where d.organization_id=? and d.run_id=?
+        order by d.created_at desc,d.id desc limit 100
+        """,
         (rs, n) ->
             new Dispatch(
                 rs.getObject(1, UUID.class),
                 rs.getString(2),
                 rs.getString(3),
                 rs.getObject(4, java.time.OffsetDateTime.class).toInstant().toString(),
-                rs.getBoolean(5)),
+                rs.getObject(5) != null,
+                rs.getObject(6, UUID.class),
+                rs.getString(7)),
         org,
         run);
   }
@@ -234,11 +265,10 @@ select id from execution_runs where organization_id=? and team_id=? and mission_
       UUID organization, UUID run, HumanIdentity reviewer, UUID attempt, long revision) {
     var review = current(organization, run, reviewer);
     if (!review.attemptId().equals(attempt) || review.revision() != revision) throw new Conflict();
+    String content = outputs.read(run, attempt, review.outputSha256());
+    var proposedTool = textToolEnabled && TextToolProposal.matches(content) ? "text.metrics" : null;
     return new Output(
-        review.attemptId(),
-        review.revision(),
-        review.outputSha256(),
-        outputs.read(run, attempt, review.outputSha256()));
+        review.attemptId(), review.revision(), review.outputSha256(), content, proposedTool);
   }
 
   @Transactional

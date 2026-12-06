@@ -523,6 +523,64 @@ class MissionExecutionControlsIntegrationTest {
   }
 
   @Test
+  void expiredUnsentDispatchLetsPausedMissionFinishCancellation() {
+    var s = admitted();
+    var d = queue(s);
+    prepareRequest(s, d);
+    var token = claim(s, d.dispatchId());
+    act(s, MissionExecutionControlsService.Action.PAUSE);
+    assertThat(controls(s).canRequestCancel()).isFalse();
+
+    var now = java.time.OffsetDateTime.now();
+    jdbc.update(
+        "update execution_claims set issued_at=?,expires_at=? where run_id=? and fence=?",
+        now.minusMinutes(2),
+        now.minusMinutes(1),
+        d.runId(),
+        token.fence());
+    var expiry = new ExecutionLeaseExpiryStore(jdbc, claims, budgets);
+    var tx = new org.springframework.transaction.support.TransactionTemplate(manager);
+    assertThat(tx.<Boolean>execute(t -> expiry.expire(s.org(), d.runId(), token.fence()))).isTrue();
+
+    assertThat(controls(s).work().claimed()).isZero();
+    assertThat(controls(s).canRequestCancel()).isTrue();
+    act(s, MissionExecutionControlsService.Action.REQUEST_CANCEL);
+    assertThat(controls(s).canAcknowledgeCancel()).isTrue();
+    act(s, MissionExecutionControlsService.Action.ACK_CANCEL);
+    assertThat(controls(s).missionStatus()).isEqualTo("CANCELLED");
+  }
+
+  @Test
+  void expiredHandedOffDispatchStillBlocksCancellationUntilReconciled() {
+    var s = admitted();
+    var d = queue(s);
+    prepareRequest(s, d);
+    var token = claim(s, d.dispatchId());
+    fund(s);
+    var tx = new org.springframework.transaction.support.TransactionTemplate(manager);
+    tx.executeWithoutResult(t -> budgets.reserve(token, d.dispatchId(), 100));
+    authorizeFixture(s, d, token);
+    act(s, MissionExecutionControlsService.Action.PAUSE);
+
+    var now = java.time.OffsetDateTime.now();
+    jdbc.update(
+        "update execution_claims set issued_at=?,expires_at=? where run_id=? and fence=?",
+        now.minusMinutes(2),
+        now.minusMinutes(1),
+        d.runId(),
+        token.fence());
+    var expiry = new ExecutionLeaseExpiryStore(jdbc, claims, budgets);
+    assertThat(tx.<Boolean>execute(t -> expiry.expire(s.org(), d.runId(), token.fence()))).isTrue();
+
+    var paused = controls(s);
+    assertThat(paused.work().claimed()).isZero();
+    assertThat(paused.work().unknownDispatches()).isEqualTo(1);
+    assertThat(paused.work().unsettledReservations()).isEqualTo(1);
+    assertThat(paused.canRequestCancel()).isFalse();
+    assertThat(paused.canAcknowledgeCancel()).isFalse();
+  }
+
+  @Test
   void pausedUnsentWorkerReleasesExactHeldBudgetAndRequiresFreshManualStart() throws Exception {
     var s = admitted();
     var d = queue(s);

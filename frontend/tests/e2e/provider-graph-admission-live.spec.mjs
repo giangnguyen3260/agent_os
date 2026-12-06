@@ -145,7 +145,8 @@ test('accepted diamond graph admits all Runs and releases dependencies after exa
       await page.getByRole('button',{name:'Kiểm tra biên nhận đã gửi',exact:true}).click();
       const receipt=await receiptResponse;
       expect(receipt.status()).toBe(200);
-      expect((await receipt.json()).data.fingerprint).toBe(approvedFingerprint);
+      const approved = (await receipt.json()).data;
+      expect(approved.fingerprint).toBe(approvedFingerprint);
       await expect(page.getByText('Đã khôi phục biên nhận lịch sử.',{exact:true})).toBeVisible();
       await expect(page.getByRole('heading',{name:'Nội dung đã duyệt trong biên nhận',exact:true})).toBeVisible();
       await expect(page.getByRole('link',{name:'Xem trước và Start Run',exact:true})).toHaveCount(0);
@@ -156,7 +157,18 @@ test('accepted diamond graph admits all Runs and releases dependencies after exa
       expect(freshPreview.toolApprovalFingerprint).toBe(approvedFingerprint);
       expect(freshPreview.fingerprint).not.toBe(oldPreview.fingerprint);
       expect(freshPreview.revision).toBe(oldPreview.revision);
-      expect(freshPreview.requestPreview).toBe(oldPreview.requestPreview);
+      const {messages: oldMessages, ...oldOptions} = JSON.parse(oldPreview.requestPreview);
+      const {messages: freshMessages, ...freshOptions} = JSON.parse(freshPreview.requestPreview);
+      expect(freshOptions).toEqual(oldOptions);
+      expect(freshMessages.slice(1)).toEqual(oldMessages.slice(1));
+      const input = approved.text;
+      const lines = input.length ? input.split('\n').length : 0;
+      const metrics = 'Approved Task description metrics (text.metrics v1): '
+        + `UTF-8 bytes=${Buffer.byteLength(input, 'utf8')}, Unicode code points=${[...input].length}, lines=${lines}.`;
+      expect(oldMessages[0].content).not.toContain(metrics);
+      expect(freshMessages[0].role).toBe('system');
+      expect(freshMessages[0].content.endsWith(metrics)).toBe(true);
+      expect(freshMessages[0].content).not.toContain('AGENTOS_TOOL_PROPOSAL:');
       const csrfResponse=await page.request.get('/api/v1/auth/csrf');
       expect(csrfResponse.status()).toBe(200);
       const csrf=(await csrfResponse.json()).data;

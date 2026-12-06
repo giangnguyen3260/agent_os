@@ -139,16 +139,13 @@ public class ScopedTextToolGateway implements ToolGateway {
           || !input.equals(p[1])
           || !Integer.valueOf(bytes.length).equals(p[2])
           || !Integer.valueOf(text.codePointCount(0, text.length())).equals(p[3])
-          || !Integer.valueOf(
-                  text.isEmpty() ? 0 : 1 + (int) text.chars().filter(c -> c == '\n').count())
-              .equals(p[4])) throw denied();
+          || !Integer.valueOf(lineCount(text)).equals(p[4])) throw denied();
       return result((String) p[1], (Integer) p[2], (Integer) p[3], (Integer) p[4]);
     }
     UUID action = UUID.randomUUID();
     budgets.reserve(
         token, action, 1); // Transient capacity hold, local deterministic calculation settles zero.
-    int points = text.codePointCount(0, text.length()),
-        lines = text.isEmpty() ? 0 : 1 + (int) text.chars().filter(c -> c == '\n').count();
+    int points = text.codePointCount(0, text.length()), lines = lineCount(text);
     claims.requireCurrent(token);
     controls.requireOpen(token.organization(), token.run());
     if (jdbc.queryForObject(
@@ -177,6 +174,10 @@ public class ScopedTextToolGateway implements ToolGateway {
         lines,
         claims.now());
     return result(input, bytes.length, points, lines);
+  }
+
+  static int lineCount(String text) {
+    return text.isEmpty() ? 0 : 1 + (int) text.chars().filter(c -> c == '\n').count();
   }
 
   private static ToolResult result(String sha, int bytes, int points, int lines) {

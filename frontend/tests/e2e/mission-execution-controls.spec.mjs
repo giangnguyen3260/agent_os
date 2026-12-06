@@ -222,6 +222,7 @@ test('unknown accounting is visible and never presented as safe cancellation', a
   await expect(
     page.getByText('Khoản giữ chi phí chưa đối soát: 1', {exact: true}),
   ).toBeVisible();
+  await expect(page.getByText(/Mở Run liên quan bên dưới/)).toBeVisible();
   await expect(page.getByText(/Đã dừng tại ranh giới an toàn/)).toHaveCount(0);
   await expect(
     page.getByRole('button', {name: 'Yêu cầu hủy Mission', exact: true}),

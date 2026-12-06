@@ -21,6 +21,7 @@ inspect_db() {
   docker compose exec -T postgres sh -ec '
     psql -X -qAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "${1:-$POSTGRES_DB}"
   ' sh "$1" <<'SQL'
+SET TIME ZONE 'UTC';
 SELECT 'migration', installed_rank, version, checksum, success
 FROM flyway_schema_history ORDER BY installed_rank;
 SELECT 'organizations', count(*) FROM organizations
@@ -28,7 +29,33 @@ UNION ALL SELECT 'accounts', count(*) FROM human_accounts
 UNION ALL SELECT 'missions', count(*) FROM missions
 UNION ALL SELECT 'tasks', count(*) FROM tasks
 UNION ALL SELECT 'plan receipts', count(*) FROM mission_plan_proposal_receipts
+UNION ALL SELECT 'model grants', count(*) FROM agent_model_grants
+UNION ALL SELECT 'run attempts', count(*) FROM execution_attempts
+UNION ALL SELECT 'attempt reconciliations', count(*) FROM execution_attempt_reconciliations
+UNION ALL SELECT 'model usage', count(*) FROM execution_model_usage
+UNION ALL SELECT 'tool approvals', count(*) FROM worker_text_tool_approvals
+UNION ALL SELECT 'tool effects', count(*) FROM text_tool_effects
+UNION ALL SELECT 'memory versions', count(*) FROM memory_entry_versions
+UNION ALL SELECT 'knowledge versions', count(*) FROM knowledge_document_versions
+UNION ALL SELECT 'skill versions', count(*) FROM workspace_skill_versions
+UNION ALL SELECT 'skill assignments', count(*) FROM agent_skill_assignments
 ORDER BY 1;
+SELECT 'runs', status, count(*) FROM execution_runs GROUP BY status ORDER BY status;
+SELECT 'budget reservations', status, count(*), sum(reserved_microusd), sum(actual_microusd)
+FROM execution_budget_reservations GROUP BY status ORDER BY status;
+
+-- The restored database must preserve row contents even if aggregate counts match.
+-- Return only digests so the comparison does not write business data to a diff file.
+SELECT 'run fingerprint', md5(coalesce(string_agg(digest, '' ORDER BY digest COLLATE "C"), ''))
+FROM (SELECT md5(row_to_json(r)::text) AS digest FROM execution_runs r) digests;
+SELECT 'attempt fingerprint', md5(coalesce(string_agg(digest, '' ORDER BY digest COLLATE "C"), ''))
+FROM (SELECT md5(row_to_json(a)::text) AS digest FROM execution_attempts a) digests;
+SELECT 'reconciliation fingerprint',
+       md5(coalesce(string_agg(digest, '' ORDER BY digest COLLATE "C"), ''))
+FROM (SELECT md5(row_to_json(r)::text) AS digest FROM execution_attempt_reconciliations r) digests;
+SELECT 'budget reservation fingerprint',
+       md5(coalesce(string_agg(digest, '' ORDER BY digest COLLATE "C"), ''))
+FROM (SELECT md5(row_to_json(b)::text) AS digest FROM execution_budget_reservations b) digests;
 SQL
 }
 
@@ -45,7 +72,7 @@ docker compose exec -T postgres sh -ec '
 ' sh "$restore_db" < "$scratch/database.dump"
 inspect_db "$restore_db" > "$scratch/restored"
 if ! cmp -s "$scratch/expected" "$scratch/restored"; then
-  echo 'Restored migration history or representative table counts differ.' >&2
+  echo 'Restored migration history, record counts, budget totals or row fingerprints differ.' >&2
   exit 1
 fi
-echo 'Restored PostgreSQL migration history and representative table counts match.'
+echo 'Restored PostgreSQL migration history, record counts, budget totals and row fingerprints match.'
