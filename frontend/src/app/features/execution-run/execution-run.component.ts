@@ -130,6 +130,9 @@ interface Run {
           <dt>Lý do chờ</dt>
           <dd>{{ run.waitReason ?? 'Không có' }}</dd>
         </dl>
+        @if (run.status === 'BLOCKED' && hasUnknownOutcome(run)) {
+          <p role="status">Run đang chờ đối soát kết quả với nhà cung cấp.</p>
+        }
         @if (run.status === 'CREATED') {
           <a
             [routerLink]="[
@@ -325,6 +328,13 @@ export class ExecutionRunComponent {
 
   focusAttempt(id: string): void {
     this.document.getElementById('attempt-' + id)?.focus();
+  }
+
+  hasUnknownOutcome(run: Run): boolean {
+    return (
+      run.dispatches?.some(dispatch => dispatch.state === 'UNKNOWN') === true ||
+      run.attempts.some(attempt => attempt.status === 'UNKNOWN')
+    );
   }
 
   hasAttempt(run: Run, id: string): boolean {

@@ -30,6 +30,13 @@ test('distinguishes claimed requests before and after handoff', async ({page}) =
   await expect(page.getByText('Worker đã nhận lệnh. Chưa đến bước gửi yêu cầu.', {exact:true})).toBeVisible();
   await expect(page.getByText('Worker đã chuyển yêu cầu sang bước gửi. Đang chờ kết quả.', {exact:true})).toBeVisible();
 });
+test('shows an unresolved attempt at the top of a blocked Run', async ({page}) => {
+  await mock(page, {
+    dispatches: [],
+    attempts: [{id:'95190000-0000-4000-8000-000000000010', number:1, status:'UNKNOWN'}],
+  });
+  await expect(page.getByRole('status').filter({hasText:'Run đang chờ đối soát kết quả với nhà cung cấp.'})).toBeVisible();
+});
 test('unknown dispatch vocabulary fails closed',async({page})=>{
  await mock(page,{dispatches:[{id:'95190000-0000-4000-8000-000000000010',state:'SUCCESS',sourceRevision:'1',createdAt:'2026-11-23T00:00:00Z',handedOff:true}]});await expect(page.getByRole('heading',{name:'100 lệnh Start gần nhất',exact:true})).toHaveCount(0);
 });
