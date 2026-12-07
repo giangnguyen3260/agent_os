@@ -122,10 +122,12 @@
       <p role="alert" data-testid="trace-error">{{ error() }}</p>
     }
     @if (page(); as result) {
-      <p class="availability" role="status" data-testid="trace-unavailable">
-        Đang hiển thị hoạt động đã lưu. Trace thực thi, token và chi phí hiện
-        chưa có dữ liệu.
-      </p>
+      @if (context()?.role === 'ADMIN') {
+        <p class="availability">
+          Để xem token và chi phí đã ghi nhận, chọn sự kiện của Task rồi mở Run
+          từ chi tiết sự kiện.
+        </p>
+      }
       <section class="trace-card" aria-labelledby="trace-timeline">
         <h2 id="trace-timeline">Hoạt động đã lưu</h2>
         @for (event of result.items; track event.id) {
