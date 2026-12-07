@@ -98,6 +98,7 @@ test('admin reaches exact Task Run, cost and reconciled Attempt from Trace', asy
   page,
 }) => {
   const requests = await openTaskEvent(page, 'ADMIN');
+  await expect(page.getByText(/Để xem token và chi phí đã ghi nhận/)).toBeVisible();
   const link = page.getByRole('link', {name: 'Xem Run và chi phí của Task'});
   await expect(link).toHaveAttribute('href', runPath);
   await link.click();
@@ -115,6 +116,7 @@ test('member Trace shows Task link without requesting privileged Run data', asyn
   page,
 }) => {
   const requests = await openTaskEvent(page, 'MEMBER');
+  await expect(page.getByText(/Để xem token và chi phí đã ghi nhận/)).toHaveCount(0);
   await expect(
     page.getByRole('link', {name: 'Mở task', exact: true}),
   ).toBeVisible();

@@ -148,7 +148,7 @@ test.describe('trace explorer independent QC', () => {
     const data = await login(p, f);
     expect(data).toMatchObject({total: 33, size: 20, page: 0});
     expect(data.items.map(e => e.id)).toEqual(Array.from({length: 20}, (_, i) => f.event(i+1)));
-    await expect(hook(p, 'unavailable')).toBeVisible();
+    await expect(p.getByRole('heading', {name: 'Hoạt động đã lưu', exact: true})).toBeVisible();
     await expect(hook(p, 'page')).toContainText('33');
     if (info.project.name === 'desktop')
       await expect(p.locator('.desktop-sidebar').getByRole('link', {name: 'Trace', exact: true})).toHaveAttribute('aria-current', 'page');
