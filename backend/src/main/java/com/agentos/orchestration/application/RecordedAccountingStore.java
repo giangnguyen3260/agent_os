@@ -37,7 +37,7 @@ final class RecordedAccountingStore {
     var usage =
         jdbc.queryForMap(
             "select coalesce(sum(cast(input_tokens as numeric)),0) as"
-                + " input,coalesce(sum(cast(output_tokens as numeric)),0) as output from"
+                + " input,coalesce(sum(cast(output_tokens as numeric)),0) as output,count(*) as usage_count from"
                 + " execution_model_usage u join execution_runs r on r.id=u.run_id where "
                 + scope
                 + "",
@@ -48,7 +48,8 @@ final class RecordedAccountingStore {
         integer(costs.get("unknown_amount")),
         integer(costs.get("unresolved")),
         integer(usage.get("input")),
-        integer(usage.get("output")));
+        integer(usage.get("output")),
+        ((Number) usage.get("usage_count")).longValue() > 0);
   }
 
   private String integer(Object n) {

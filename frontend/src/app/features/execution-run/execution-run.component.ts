@@ -1,3 +1,4 @@
+import {DOCUMENT} from '@angular/common';
 import {HttpClient, HttpErrorResponse} from '@angular/common/http';
 import {
   Component,
@@ -19,6 +20,7 @@ interface Accounting {
   unresolvedReservations: string;
   inputTokens: string;
   outputTokens: string;
+  hasRecordedUsage?: boolean;
 }
 interface Dispatch {
   id: string;
@@ -26,6 +28,8 @@ interface Dispatch {
   sourceRevision: string;
   createdAt: string;
   handedOff: boolean;
+  attemptId?: string | null;
+  modelId?: string | null;
 }
 interface ToolEffect {
   id: string;
@@ -50,7 +54,12 @@ interface Run {
   status: string;
   revision: string;
   waitReason: string | null;
-  attempts: {id: string; number: number; status: string}[];
+  attempts: {
+    id: string;
+    number: number;
+    status: string;
+    reconciledAt?: string | null;
+  }[];
 }
 @Component({
   standalone: true,
@@ -70,11 +79,37 @@ interface Run {
             run.teamId,
             'missions',
             run.missionId,
+            'workspace',
+          ]"
+          >Về Mission</a
+        >
+        <a
+          [routerLink]="[
+            '/workspace',
+            org,
+            'teams',
+            run.teamId,
+            'missions',
+            run.missionId,
             'tasks',
             run.taskId,
           ]"
           >Về Task</a
         >
+        @if (!['COMPLETED', 'CANCELLED'].includes(run.status)) {
+          <a
+            [routerLink]="[
+              '/workspace',
+              org,
+              'teams',
+              run.teamId,
+              'missions',
+              run.missionId,
+              'execution-controls',
+            ]"
+            >Điều khiển thực thi Mission</a
+          >
+        }
         <a
           [routerLink]="[
             '/workspace',
@@ -95,6 +130,9 @@ interface Run {
           <dt>Lý do chờ</dt>
           <dd>{{ run.waitReason ?? 'Không có' }}</dd>
         </dl>
+        @if (run.status === 'BLOCKED' && hasUnknownOutcome(run)) {
+          <p role="status">Run đang chờ đối soát kết quả với nhà cung cấp.</p>
+        }
         @if (run.status === 'CREATED') {
           <a
             [routerLink]="[
@@ -131,14 +169,20 @@ interface Run {
           <p>Đang giữ chỗ: {{ usd(cost.heldMicrousd) }} USD</p>
           <p>Giữ cho kết quả UNKNOWN: {{ usd(cost.unknownMicrousd) }} USD</p>
           <p>Khoản chưa đối soát: {{ cost.unresolvedReservations }}</p>
-          <p>
-            Input token: {{ cost.inputTokens }} · Output token:
-            {{ cost.outputTokens }}
-          </p>
-          <p>
-            Số liệu từ ledger và usage đã ghi nhận; khoản chưa đối soát chưa
-            phải chi phí cuối cùng.
-          </p>
+          @if (cost.hasRecordedUsage === false) {
+            <p>Chưa ghi nhận số token cho Run này.</p>
+          } @else {
+            <p>
+              Input token: {{ cost.inputTokens }} · Output token:
+              {{ cost.outputTokens }}
+            </p>
+          }
+          @if (cost.unresolvedReservations !== '0') {
+            <p>Tổng chi phí và token còn có thể thay đổi sau khi đối soát.</p>
+          }
+        } @else {
+          <h2>Chi phí và token</h2>
+          <p>Chưa có dữ liệu chi phí và token cho Run này.</p>
         }
         @if (run.status === 'BLOCKED') {
           <a
@@ -172,7 +216,16 @@ interface Run {
           </p>
           @for (e of effects; track e.id) {
             <article>
-              <p>{{ e.tool }} v{{ e.version }} · Attempt {{ e.attemptId }}</p>
+              <p>
+                {{ e.tool }} v{{ e.version }} ·
+                @if (hasAttempt(run, e.attemptId)) {
+                  <button type="button" (click)="focusAttempt(e.attemptId)">
+                    Attempt {{ e.attemptId }}
+                  </button>
+                } @else {
+                  Attempt {{ e.attemptId }}
+                }
+              </p>
               <p>SHA đầu vào: {{ e.inputSha256 }}</p>
               <p>
                 {{ e.utf8Bytes }} byte UTF-8 · {{ e.codePoints }} ký tự Unicode
@@ -205,6 +258,18 @@ interface Run {
                     : 'Chưa ghi nhận handoff tới provider'
                 }}
               </p>
+              @if (d.modelId) {
+                <p>Model: {{ d.modelId }}</p>
+              }
+              @if (d.attemptId; as attemptId) {
+                @if (hasAttempt(run, attemptId)) {
+                  <button type="button" (click)="focusAttempt(attemptId)">
+                    Xem Attempt của lệnh Start
+                  </button>
+                } @else {
+                  <p>Attempt {{ attemptId }}</p>
+                }
+              }
               @if (d.state === 'QUEUED') {
                 <p>
                   Đang chờ worker nhận lệnh; kiểm tra điều khiển thực thi
@@ -212,13 +277,26 @@ interface Run {
                 </p>
               }
               @if (d.state === 'CLAIMED') {
-                <p>Worker đã nhận lệnh; chờ kết quả hoặc đối soát.</p>
+                @if (d.handedOff) {
+                  <p>
+                    Worker đã chuyển yêu cầu sang bước gửi. Đang chờ kết quả.
+                  </p>
+                } @else {
+                  <p>Worker đã nhận lệnh. Chưa đến bước gửi yêu cầu.</p>
+                }
               }
               @if (d.state === 'UNKNOWN') {
                 <p>
-                  Kết quả request chưa rõ. Cần đối soát trước khi quyết định
-                  chạy lại.
+                  Chưa xác định được kết quả. Kiểm tra với nhà cung cấp trước
+                  khi gửi yêu cầu mới để tránh chạy trùng.
                 </p>
+                @if (d.handedOff) {
+                  <p>
+                    Với request OpenAI được gửi bằng phiên bản hỗ trợ
+                    X-Client-Request-Id, dùng ID lệnh Start ở trên để tra cứu
+                    với bộ phận hỗ trợ.
+                  </p>
+                }
               }
             </article>
           } @empty {
@@ -228,9 +306,14 @@ interface Run {
         <h2>100 attempt gần nhất</h2>
         <ul>
           @for (attempt of run.attempts; track attempt.id) {
-            <li>
+            <li [id]="'attempt-' + attempt.id" tabindex="-1">
               Attempt {{ attempt.number }} · {{ attempt.status }} ·
               {{ attempt.id }}
+              @if (attempt.reconciledAt) {
+                <p>Đã đối soát lúc {{ attempt.reconciledAt }}</p>
+              } @else if (attempt.status === 'UNKNOWN') {
+                <p>Chưa xác nhận được kết quả của Attempt.</p>
+              }
             </li>
           } @empty {
             <li>Chưa có attempt.</li>
@@ -241,6 +324,23 @@ interface Run {
   `,
 })
 export class ExecutionRunComponent {
+  private readonly document = inject(DOCUMENT);
+
+  focusAttempt(id: string): void {
+    this.document.getElementById('attempt-' + id)?.focus();
+  }
+
+  hasUnknownOutcome(run: Run): boolean {
+    return (
+      run.dispatches?.some(dispatch => dispatch.state === 'UNKNOWN') === true ||
+      run.attempts.some(attempt => attempt.status === 'UNKNOWN')
+    );
+  }
+
+  hasAttempt(run: Run, id: string): boolean {
+    return run.attempts.some(attempt => attempt.id === id);
+  }
+
   usd(value: string): string {
     const n = BigInt(value);
     return `${n / 1000000n}.${(n % 1000000n).toString().padStart(6, '0')}`;
@@ -369,10 +469,18 @@ export class ExecutionRunComponent {
                 BigInt(d.sourceRevision) > 9223372036854775807n ||
                 typeof d.createdAt !== 'string' ||
                 !Number.isFinite(Date.parse(d.createdAt)) ||
-                typeof d.handedOff !== 'boolean',
+                typeof d.handedOff !== 'boolean' ||
+                ((d.attemptId ?? null) !== null && !uuid(d.attemptId ?? '')) ||
+                ((d.modelId ?? null) !== null &&
+                  (typeof d.modelId !== 'string' ||
+                    !/^[A-Za-z0-9._:-]{1,256}$/.test(d.modelId))) ||
+                ((d.attemptId ?? null) === null) !==
+                  ((d.modelId ?? null) === null),
             ))) ||
         (data.accounting !== undefined &&
           (!data.accounting ||
+            (data.accounting.hasRecordedUsage !== undefined &&
+              typeof data.accounting.hasRecordedUsage !== 'boolean') ||
             ![
               'settledMicrousd',
               'heldMicrousd',
@@ -382,9 +490,13 @@ export class ExecutionRunComponent {
               'outputTokens',
             ].every(
               key =>
-                typeof data.accounting![key as keyof Accounting] === 'string' &&
+                typeof data.accounting![
+                  key as Exclude<keyof Accounting, 'hasRecordedUsage'>
+                ] === 'string' &&
                 /^(0|[1-9][0-9]{0,99})$/.test(
-                  data.accounting![key as keyof Accounting],
+                  data.accounting![
+                    key as Exclude<keyof Accounting, 'hasRecordedUsage'>
+                  ],
                 ),
             ))) ||
         !uuid(data.id) ||
@@ -431,6 +543,9 @@ export class ExecutionRunComponent {
               'CANCELLED',
               'UNKNOWN',
             ].includes(a.status) &&
+            ((a.reconciledAt ?? null) === null ||
+              (typeof a.reconciledAt === 'string' &&
+                Number.isFinite(Date.parse(a.reconciledAt)))) &&
             (i === 0 || a.number < data.attempts[i - 1].number),
         ) ||
         new Set(data.attempts.map(a => a.id)).size !== data.attempts.length

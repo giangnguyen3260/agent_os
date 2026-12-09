@@ -675,6 +675,9 @@ class MissionGraphCompletionIntegrationTest {
     assertThat(before.settledMicrousd()).isEqualTo("2");
     assertThat(before.inputTokens()).isEqualTo("1");
     assertThat(before.outputTokens()).isEqualTo("1");
+    assertThat(before.hasRecordedUsage()).isTrue();
+    assertThat(new RecordedAccountingStore(jdbc).run(UUID.randomUUID()).hasRecordedUsage())
+        .isFalse();
     jdbc.update(
         "update execution_budget_reservations set status='UNKNOWN',actual_microusd=null where"
             + " run_id=?",
@@ -1329,6 +1332,25 @@ class MissionGraphCompletionIntegrationTest {
   }
 
   @Test
+  void toolProposalAvailabilityRequiresScopedGrantAndBoundedTaskDescription() {
+    var s = fixture();
+    assertThat(workerTools.canPropose(s.org(), s.team(), s.mission(), s.agent(), "Input"))
+        .isFalse();
+    grantTool(s);
+    assertThat(workerTools.canPropose(s.org(), s.team(), s.mission(), s.agent(), "Input")).isTrue();
+    assertThat(workerTools.canPropose(s.org(), s.team(), s.mission(), s.agent(), "é".repeat(4097)))
+        .isFalse();
+    assertThat(workerTools.canPropose(UUID.randomUUID(), s.team(), s.mission(), s.agent(), "Input"))
+        .isFalse();
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from worker_text_tool_approvals where organization_id=?",
+                Long.class,
+                s.org()))
+        .isZero();
+  }
+
+  @Test
   void workerToolApprovalRequiresStrictHumanCommandAndCsrf() throws Exception {
     var s = fixture();
     UUID task = task(s);
@@ -1381,7 +1403,13 @@ class MissionGraphCompletionIntegrationTest {
     grantTool(s);
     UUID run = run(s, task), key = UUID.randomUUID();
     var p = workerTools.preview(s.org(), run, s.human());
+    long revision = Long.parseLong(p.revision());
+    assertThat(workerTools.approvedModelContext(s.org(), run, revision)).isNull();
     workerTools.approve(s.org(), run, s.human(), key, p.fingerprint());
+    assertThat(workerTools.approvedModelContext(s.org(), run, revision))
+        .contains("text.metrics v1", "Unicode code points=", "lines=");
+    assertThat(workerTools.approvedModelContext(s.org(), run, revision + 1)).isNull();
+    assertThat(workerTools.approvedModelContext(UUID.randomUUID(), run, revision)).isNull();
     jdbc.update("update execution_runs set status='RUNNING',revision=revision+1 where id=?", run);
     var c = toolGrants.current(toolScope(s), s.human());
     toolGrants.apply(
@@ -1394,6 +1422,8 @@ class MissionGraphCompletionIntegrationTest {
     assertThat(workerTools.receipt(s.org(), run, s.human(), UUID.randomUUID())).isNull();
     assertThat(workerTools.receipt(s.org(), UUID.randomUUID(), s.human(), key)).isNull();
     jdbc.update("update worker_text_tool_approvals set input_text='tampered' where run_id=?", run);
+    assertThatThrownBy(() -> workerTools.approvedModelContext(s.org(), run, revision))
+        .isInstanceOf(TextToolGrantService.Conflict.class);
     assertThatThrownBy(() -> workerTools.receipt(s.org(), run, s.human(), key))
         .isInstanceOf(TextToolGrantService.Conflict.class);
     jdbc.update(

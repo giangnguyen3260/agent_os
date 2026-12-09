@@ -22,6 +22,7 @@ interface Review {
 }
 interface Output extends Review {
   content: string;
+  proposedTool?: 'text.metrics';
 }
 interface Envelope<T> {
   data: T;
@@ -46,6 +47,8 @@ export class ExecutionReviewComponent {
   run = '';
   readonly review = signal<Review | null>(null);
   readonly content = signal<string | null>(null);
+  readonly textToolProposal = signal(false);
+  readonly showToolApproval = signal(false);
   readonly busy = signal(false);
   readonly message = signal('');
   readonly confirmation = signal<Decision | null>(null);
@@ -73,6 +76,8 @@ export class ExecutionReviewComponent {
     this.generation++;
     this.review.set(null);
     this.content.set(null);
+    this.textToolProposal.set(false);
+    this.showToolApproval.set(false);
     this.confirmation.set(null);
     this.reason = '';
     this.busy.set(false);
@@ -153,11 +158,15 @@ export class ExecutionReviewComponent {
         output.revision !== data.revision ||
         output.outputSha256 !== data.outputSha256 ||
         typeof output.content !== 'string' ||
-        new TextEncoder().encode(output.content).length > 262144
+        new TextEncoder().encode(output.content).length > 262144 ||
+        (output.proposedTool !== undefined &&
+          (output.proposedTool !== 'text.metrics' ||
+            output.content.trim() !== 'AGENTOS_TOOL_PROPOSAL:text.metrics@1'))
       )
         throw new Error('invalid');
       this.review.set(data);
       this.content.set(output.content);
+      this.textToolProposal.set(output.proposedTool === 'text.metrics');
     } catch (error) {
       if (this.current(generation, account)) this.failure(error);
     } finally {
@@ -214,7 +223,9 @@ export class ExecutionReviewComponent {
           .pipe(timeout(15000)),
       );
       if (!this.current(generation, account)) return;
+      const showToolApproval = decision === 'REWORK' && this.textToolProposal();
       this.clear();
+      this.showToolApproval.set(showToolApproval);
       this.message.set(
         decision === 'ACCEPT' ? 'Đã duyệt kết quả.' : 'Đã yêu cầu làm lại.',
       );

@@ -148,6 +148,12 @@ const hash = (v: unknown): v is string =>
           Khoản giữ chi phí chưa đối soát: {{ s.work.unsettledReservations }}
         </li>
       </ul>
+      @if (s.work.unknownDispatches || s.work.unknownAttempts) {
+        <p>
+          Mở Run liên quan bên dưới để lấy mã lệnh Start và kiểm tra kết quả với
+          nhà cung cấp. Chờ đối soát trước khi tiếp tục hoặc hủy Mission.
+        </p>
+      }
       @if (s.blockers.length) {
         <ul>
           @for (b of s.blockers; track b) {

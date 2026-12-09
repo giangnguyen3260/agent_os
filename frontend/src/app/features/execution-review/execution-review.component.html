@@ -10,10 +10,34 @@
   <p role="status" aria-live="polite">
     {{ busy() ? 'Đang xử lý…' : message() }}
   </p>
+  @if (showToolApproval()) {
+    <a
+      [routerLink]="[
+        '/workspace',
+        workspace,
+        'execution-runs',
+        run,
+        'text-tool-approval',
+      ]"
+      >Xem nội dung và quyền trước khi duyệt text.metrics</a
+    >
+  }
   @if (review(); as current) {
     <section aria-labelledby="output-title">
       <h2 id="output-title">Kết quả chờ duyệt</h2>
       <p>Phiên bản {{ current.revision }}</p>
+      @if (textToolProposal()) {
+        <p>
+          Agent đề xuất đo số byte UTF-8, ký tự Unicode và dòng của mô tả Task.
+          Đề xuất này chưa được xác minh hay cấp quyền thực thi.
+        </p>
+        @if (current.reworkAvailable) {
+          <p>
+            Để xem xét đề xuất, hãy yêu cầu làm lại rồi kiểm tra nội dung và
+            quyền ở trang duyệt text.metrics trước lần Start tiếp theo.
+          </p>
+        }
+      }
       <pre tabindex="0" aria-label="Nội dung kết quả">{{ content() }}</pre>
     </section>
     @if (confirmation(); as decision) {

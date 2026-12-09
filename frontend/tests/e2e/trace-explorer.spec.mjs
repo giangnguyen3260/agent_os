@@ -148,7 +148,7 @@ test.describe('trace explorer independent QC', () => {
     const data = await login(p, f);
     expect(data).toMatchObject({total: 33, size: 20, page: 0});
     expect(data.items.map(e => e.id)).toEqual(Array.from({length: 20}, (_, i) => f.event(i+1)));
-    await expect(hook(p, 'unavailable')).toBeVisible();
+    await expect(p.getByRole('heading', {name: 'Hoạt động đã lưu', exact: true})).toBeVisible();
     await expect(hook(p, 'page')).toContainText('33');
     if (info.project.name === 'desktop')
       await expect(p.locator('.desktop-sidebar').getByRole('link', {name: 'Trace', exact: true})).toHaveAttribute('aria-current', 'page');
@@ -172,6 +172,7 @@ test.describe('trace explorer independent QC', () => {
       `/workspace/${f.org}/teams/${id(1,f.n*100+1)}/missions/${f.mission}/tasks/${f.task}`);
     await expect(selected.getByRole('link', {name: 'Mở Mission', exact: true})).toHaveAttribute('href',
       `/workspace/${f.org}/teams/${id(1,f.n*100+1)}/missions/${f.mission}/workspace`);
+    await expect(selected.getByRole('link', {name: 'Xem Run và chi phí của Task'})).toHaveCount(0);
     await capture(p, info, 'selected');
     await selected.getByRole('link', {name: 'Mở task', exact: true}).click();
     await expect(p).toHaveURL(new RegExp(`/tasks/${f.task}$`));
@@ -193,6 +194,16 @@ test.describe('trace explorer independent QC', () => {
       await expect(p.getByRole('dialog')).not.toBeVisible();
       await expect(menu).toBeFocused();
     }
+  });
+
+  test('admin Trace links to the scoped Task Run', async ({page: p}, info) => {
+    const f = fixture(info), data = await login(p, f);
+    await select(p, f, data.items[0]);
+    const link = hook(p, 'selected').getByRole('link', {name: 'Xem Run và chi phí của Task'});
+    const runPath = `/workspace/${f.org}/teams/${id(1,f.n*100+1)}/missions/${f.mission}/tasks/${f.task}/run`;
+    await expect(link).toHaveAttribute('href', runPath);
+    await link.click();
+    await expect(p).toHaveURL(new RegExp(runPath + '$'));
   });
 
   test('TE03 filtered: literal labels, intersecting scopes, draft validation and reset', async ({page: p}, info) => {
