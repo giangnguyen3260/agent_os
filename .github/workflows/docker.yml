@@ -137,11 +137,11 @@ jobs:
           assert all('azure.archive.ubuntu.com' not in p.read_text() for p in files)
           PYAPT
           npx playwright install --with-deps chromium
-      - name: Run dispatch and accounting browser acceptance
+      - name: Run dispatch, accounting, and Trace navigation browser acceptance
         working-directory: frontend
         env:
           E2E_BASE_URL: http://127.0.0.1:18080
-        run: npm run test:e2e -- run-dispatch-history.spec.mjs --max-failures=1
+        run: npm run test:e2e -- run-dispatch-history.spec.mjs trace-run-navigation.spec.mjs --max-failures=1
       - name: Task dependency history browser acceptance across three viewports
         working-directory: frontend
         env:
